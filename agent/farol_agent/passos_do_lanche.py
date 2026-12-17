@@ -58,6 +58,41 @@ e o L9 (Numero 13: cream cheese 21:12:32, alface 21:12:36, frango 21:12:46, fech
    conta: sai como `vazio`, com o nome do pão. Com o NÃO É INGREDIENTE no juiz (`FAROL_BANCADA_NADA_NO_JUIZ`, 05/11):
    o passo que o juiz põe na classe dos exemplos "não era ingrediente" do dono (o alumínio, o inox, a mão — 125 de 461
    passos contados e respondidos em 02 e 03/11) também sai como `vazio`.
+8. **OS QUADROS LEVES** (17/12/2026, a B0 da bancada pintada; a chave `FAROL_BANCADA_PASSOS_POR_S`). O dono: "ao perder
+   2 seg pode perder um ingrediente que entra sob outro e só identificar o de cima" (a carne de 56 g empilhada, o queijo
+   entre elas). Entre os quadros de um por segundo — os do detector, dos pães e das metades, que seguem como sempre —,
+   a leitura guarda mais quadros só para a conta da cor (`ver_leve`): as metades saem dos quadros de um por segundo, e o
+   PASSO olha todos. Medido com dois trechos gravados do canal 4 (17/12, 01:08 e 01:31): a 5 por segundo acharam o
+   bacon, a carne de 120 g e o queijo do Numero 08 que um por segundo perdia, e a carne → queijo → carne → queijo na
+   ordem; mas a mão parada 0,4 s virou passo e a carne que assenta virou dois. Então, com os quadros mais juntos:
+   - "parado" passa a ser TEMPO: o que chegou só vira passo quando ficou igual (`estavel`) por `confirma_s` desde o
+     primeiro quadro parado dele, em todo quadro parado no meio (0 = o quadro parado seguinte, como a um por segundo);
+   - o PEDAÇO que assenta depois (a borda da carne pousada, que acaba de assentar logo depois do passo) entra no passo
+     de antes da mesma metade: chegou até `junta_s` depois dele, quase todo FORA do que ele cobriu e encostado nele. O
+     que chega POR CIMA do passo de antes é outra camada (o queijo na carne) e nunca junta (0 = nunca junta).
+9. **O PASSO SÓ DENTRO DO PÃO** (17/12/2026, a B0 da bancada pintada; a chave `FAROL_BANCADA_SO_DENTRO_DO_PAO`). O dono:
+   "quando tem uma sujeira no inox ou papel laminado e detecta como ingrediente". A janela vai até `raio` do diâmetro (a
+   fatia de queijo passa da borda do pão), e o anel entre o pão e a borda dela é o papel, o alumínio e o inox em volta —
+   onde o reflexo do papel laminado que mexe e a sujeira que a mão deixa também mudam. Cada passo guarda o quanto do que
+   chegou caiu DENTRO do disco do pão (`dentro`; sempre, com a chave desligada também, para medir a régua nas noites
+   conferidas, como o quanto a metade mostrou pão no 2c). Com a chave, o que chegou com menos de `dentro_do_pao` dentro
+   do pão não é passo: entra calado no estado assentado (a janela passa a ver o anel como ele ficou), sem mexer no passo
+   de antes nem na passagem, e fica dito à parte (`Leitura.fora_do_pao`). O pedaço que assenta (o 8) entra no passo de
+   antes como sempre — é a borda de uma peça que já contou —, e o provisório do fechamento também precisa estar dentro
+   do pão.
+10. **A PASSAGEM PELO JUIZ** (17/12/2026, a B0 da bancada pintada; a chave `FAROL_BANCADA_PASSAGEM_PELO_JUIZ`, só com o
+   juiz). O dono: "duas carnes de 56 g, uma sobre a outra, e uma fatia de queijo sobre cada carne" (o Numero 01 e o
+   Numero 11). A passagem (o 5) olha só a COR: a carne → queijo → carne → queijo tem a segunda fatia de queijo com a cor
+   da primeira, e o par carne + queijo de cima virava transitório — nos dois trechos gravados de 17/12 (01:31), a um e a
+   cinco quadros por segundo. Cada passo conferido guarda o quanto voltou à cor de antes do anterior (`voltou`; sempre,
+   para medir a régua). Com a chave, o par transitório em que o juiz vê ingrediente nos DOIS — comida, nem o "não é
+   ingrediente" nem o pão —, com a nota de `passagem_nota` ou mais no primeiro e o nome de um diferente do do outro, é
+   camada sobre camada, não o braço que veio e foi: os dois voltam a ser passos e são julgados como os outros — desde
+   que a cena NÃO tenha voltado quase igual (`voltou` abaixo de `passagem_voltou`): o que vem e vai devolve a cena como
+   estava (o braço de 17/12, 0,987), e a camada nova da mesma cor nunca cai exatamente onde a de baixo estava (a pilha
+   de 17/12, 0,81 a cinco e 0,72 a um quadro por segundo). O braço parado sobre o queijo e o papel do embrulho continuam
+   passagem (o juiz não vê ingrediente neles, ou vê no braço o mesmo queijo em volta), e a carne posta e TIRADA também
+   (o segundo do par é o pão de novo, não ingrediente — ou o queijo de antes, com a cena de volta quase igual).
 
 O que este módulo entrega: a hora, a metade, a parte do disco, quanto do que chegou é papel, o quadro e a máscara — e,
 com o juiz, o nome e a nota.
@@ -144,6 +179,23 @@ class Parametros:
     janela_pao: int = 8
     mesmo_pao: float = 0.7
     cor_do_pao: float = 24.0
+    # OS QUADROS LEVES (o 8 do cabeçalho; a chave `FAROL_BANCADA_PASSOS_POR_S`): o tempo que o que chegou fica igual até
+    # virar passo (0 = o quadro parado seguinte), e até quanto depois de um passo o pedaço que assenta entra nele (0 =
+    # nunca); o pedaço é o que tem no máximo `junta_sobre` dele em cima do passo de antes.
+    confirma_s: float = 0.0
+    junta_s: float = 0.0
+    junta_sobre: float = 0.25
+    # O PASSO SÓ DENTRO DO PÃO (o 9 do cabeçalho; a chave `FAROL_BANCADA_SO_DENTRO_DO_PAO`): a menor parte do que chegou
+    # que tem de cair dentro do disco do pão (meio diâmetro) para ser passo; 0 = todo o disco da janela conta, como sempre.
+    dentro_do_pao: float = 0.0
+    # A PASSAGEM PELO JUIZ (o 10 do cabeçalho; a chave `FAROL_BANCADA_PASSAGEM_PELO_JUIZ`, só com o juiz): a menor nota do
+    # primeiro do par transitório para ele ser camada (com o juiz vendo ingrediente nos dois, de nomes diferentes); 0 = a
+    # passagem fica como a cor decidiu, como sempre. E o `voltou` do segundo tem de ficar ABAIXO de `passagem_voltou`: a
+    # cena que volta quase igual é o que veio e foi (medido em 17/12, nos trechos gravados do canal 4: o braço sobre o pão
+    # nu, 0,987 — o primeiro do par com nota 0,647, a 0,003 da régua; a pilha carne → queijo → carne → queijo, 0,809 a
+    # cinco quadros por segundo e 0,719 a um).
+    passagem_nota: float = 0.0
+    passagem_voltou: float = 0.95
 
 
 class Julgado(Protocol):
@@ -194,6 +246,18 @@ class Passo:
     # onde a janela estava neste passo (a janela que segue anda com a peça); nulo = onde a metade nasceu
     cx: float | None = None
     cy: float | None = None
+    # do que chegou, quanto caiu dentro do disco do pão (o 9 do cabeçalho); nulo no começo
+    dentro: float | None = None
+    # a passagem (o 5 e o 10 do cabeçalho): do que chegou em cima do passo de antes, quanto voltou à cor de antes dele
+    # (nulo quando a passagem não foi conferida); no segundo do par transitório, o primeiro (`par`); e se o juiz desfez a
+    # passagem (os dois do par)
+    voltou: float | None = None
+    par: Passo | None = field(default=None, repr=False, compare=False)
+    desfeita: bool = False
+    # onde o estado assentado coube no quadro que confirmou o passo (dx, dy na escala da conta; a folga vai até
+    # `folga_px` para cada lado) — para medir se o encaixe anda atrás do que chegou (no desenho dos testes, o braço liso
+    # sobre o queijo puxa o encaixe até a borda da folga); nulo no começo e no provisório
+    encaixe: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -215,6 +279,8 @@ class Leitura:
     fechou: datetime | None
     # com `sem_fantasma`: as metades que saíram por serem fantasmas (sem passos; `k` 0)
     fantasmas: list[MetadeVista] = field(default_factory=list)
+    # com `dentro_do_pao`: o que chegou quase todo fora do pão e não foi passo (o 9 do cabeçalho), antes do fechamento
+    fora_do_pao: list[Passo] = field(default_factory=list)
 
 
 def discos(img: np.ndarray, x0: float, x1: float, p: Parametros | None = None) -> list[tuple[float, float, float]]:
@@ -329,6 +395,18 @@ def recorte(img: np.ndarray, m: MetadeVista, p: Parametros | None = None) -> np.
     return img[max(0, cy - r):min(h, cy + r), max(0, cx - r):min(w, cx + r)]
 
 
+def pedaco_de(novo: np.ndarray, velho: np.ndarray, p: Parametros | None = None) -> bool:
+    """O que chegou (`novo`) é um PEDAÇO do passo de antes (`velho`), que acabou de assentar (o 8 do cabeçalho): quase
+    todo fora do que aquele passo cobriu (no máximo `junta_sobre` dele em cima) e encostado nele. O que chega por cima do
+    passo de antes é outra camada."""
+    p = p or Parametros()
+    n = float(novo.sum())
+    if n == 0 or float((novo & velho).sum()) / n > p.junta_sobre:
+        return False
+    perto = cv2.dilate(velho.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+    return bool((novo & perto).any())
+
+
 def janela_do_passo(s: "Passo", k: int, cx: float, cy: float, d: float, desde: datetime | None) -> MetadeVista:
     """A janela da metade NO PASSO: onde ela estava naquela hora (a janela que segue anda com a peça), ou onde a metade
     nasceu — o recorte de cada passo sai dela."""
@@ -360,10 +438,18 @@ class _Metade:
         self.papel_lab: np.ndarray | None = None
         self.passos: list[Passo] = []
         self.descartados: list[Passo] = []
+        # a hora do quadro que confirmou o último passo (o pedaço que assenta depois entra nele: o 8 do cabeçalho)
+        self.confirmado_em: datetime | None = None
         m = np.zeros((self.n, self.n), np.uint8)
         cv2.circle(m, (self.n // 2, self.n // 2), self.n // 2, 1, -1)
         self.disco = m.astype(bool)
         self.area = float(self.disco.sum())
+        # o DISCO DO PÃO na janela (meio diâmetro; a janela vai até `raio`): o passo só conta com o que chegou dentro dele
+        # (o 9 do cabeçalho); com a régua, o que chegou fora dele e não foi passo fica dito à parte
+        m = np.zeros((self.n, self.n), np.uint8)
+        cv2.circle(m, (self.n // 2, self.n // 2), int(round(self.n / 2 * 0.5 / p.raio)), 1, -1)
+        self.no_pao = m.astype(bool)
+        self.fora: list[Passo] = []
         # O PAPEL em volta do pão: os cantos da janela, fora do disco e fora da cruz do meio (onde encostam os vizinhos).
         self.papel = ~self.disco
         t = self.n // 6
@@ -395,6 +481,16 @@ class _Metade:
             return 0.0
         return float((np.sqrt(((lab[mascara] - self.papel_lab) ** 2).sum(axis=1)) < self.p.papel_de).mean())
 
+    def _dentro(self, mascara: np.ndarray) -> float | None:
+        """Do que chegou, quanto caiu dentro do disco do pão (o 9 do cabeçalho); nulo quando nada chegou."""
+        n = float(mascara.sum())
+        return round(float((mascara & self.no_pao).sum()) / n, 3) if n else None
+
+    def fora_do_pao(self, s: Passo) -> bool:
+        """Com a régua (`dentro_do_pao`), o que chegou quase todo fora do pão — no papel, no alumínio, no inox em volta —
+        não é passo (o 9 do cabeçalho)."""
+        return bool(self.p.dentro_do_pao) and s.dentro is not None and s.dentro < self.p.dentro_do_pao
+
     def descartar(self) -> None:
         """O pendente que o quadro parado seguinte não confirmou fica guardado: o último antes do fechamento pode ser a
         carne que entrou já no fim."""
@@ -403,7 +499,7 @@ class _Metade:
         quadro, hora, lab, difere, cx, cy = self.pendente
         parte = float(difere.sum()) / self.area
         self.descartados.append(Passo(hora, self.k, "provisorio", round(parte, 3), round(self._papel_em(lab, difere), 2),
-                                      quadro, difere, cx=cx, cy=cy))
+                                      quadro, difere, cx=cx, cy=cy, dentro=self._dentro(difere)))
         self.pendente = None
 
     def _onde_andou(self, img: np.ndarray, cinza_l: np.ndarray) -> tuple[float, float] | None:
@@ -497,23 +593,63 @@ class _Metade:
             parte = float(chegou.sum()) / self.area
             if parte < p.minimo:
                 self.descartar()
+            elif p.confirma_s and (hora - hora_p).total_seconds() < p.confirma_s:
+                # os quadros leves (o 8 do cabeçalho): parado e igual, mas ainda não por `confirma_s` — o pendente espera,
+                # só com o que ficou igual desde o primeiro quadro parado dele
+                self.pendente = (quadro_p, hora_p, lab_p, chegou, cx_p, cy_p)
+                return
             else:
-                passo = Passo(hora_p, self.k, "passo", round(parte, 3), round(self._papel_em(lab, chegou), 2), quadro, chegou,
-                              cx=cx_p, cy=cy_p)
-                if self.antes is not None:
-                    lab_antes, masc_antes, anterior = self.antes
-                    junto = chegou & masc_antes
-                    if anterior.tipo == "passo" and junto.sum() >= 0.5 * chegou.sum():
-                        voltou = np.sqrt(((lab[junto] - lab_antes[junto]) ** 2).sum(axis=1)) < p.voltou_de
-                        if float(voltou.mean()) >= p.voltou_parte:
-                            anterior.tipo = passo.tipo = "transitorio"
-                self.passos.append(passo)
-                self.antes = (self.estado[0].copy(), chegou, passo)
+                ultimo = self.passos[-1] if self.passos else None
+                contou = True
+                if (p.junta_s and ultimo is not None and ultimo.tipo == "passo" and ultimo.mascara is not None
+                        and self.confirmado_em is not None
+                        and (hora_p - self.confirmado_em).total_seconds() <= p.junta_s
+                        and pedaco_de(chegou, ultimo.mascara, p)):
+                    # o PEDAÇO do passo de antes, que acabou de assentar (o 8 do cabeçalho): entra nele, com o recorte do
+                    # quadro de agora (a peça inteira assentada); a passagem passa a olhar os dois juntos. Antes da régua
+                    # do pão (o 9): é a borda de uma peça que já contou, mesmo quando assenta no papel em volta
+                    ultimo.mascara = ultimo.mascara | chegou
+                    ultimo.parte = round(float(ultimo.mascara.sum()) / self.area, 3)
+                    ultimo.papel = round(self._papel_em(lab, ultimo.mascara), 2)
+                    ultimo.dentro = self._dentro(ultimo.mascara)
+                    ultimo.quadro, ultimo.encaixe = quadro, (x - f, y - f)
+                    if self.antes is not None and self.antes[2] is ultimo:
+                        self.antes = (np.where(chegou[..., None], self.estado[0], self.antes[0]), ultimo.mascara, ultimo)
+                else:
+                    passo = Passo(hora_p, self.k, "passo", round(parte, 3), round(self._papel_em(lab, chegou), 2), quadro,
+                                  chegou, cx=cx_p, cy=cy_p, dentro=self._dentro(chegou), encaixe=(x - f, y - f))
+                    if self.fora_do_pao(passo):
+                        # o 9 do cabeçalho: quase todo fora do pão (o reflexo do papel laminado, a sujeira no inox) — não é
+                        # passo; entra calado no estado assentado, sem mexer no passo de antes nem na passagem
+                        self.fora.append(passo)
+                        contou = False
+                    else:
+                        if self.antes is not None:
+                            lab_antes, masc_antes, anterior = self.antes
+                            junto = chegou & masc_antes
+                            if anterior.tipo == "passo" and junto.sum() >= 0.5 * chegou.sum():
+                                voltou = float((np.sqrt(((lab[junto] - lab_antes[junto]) ** 2).sum(axis=1))
+                                                < p.voltou_de).mean())
+                                passo.voltou = round(voltou, 3)  # sempre, para medir a régua (o 10 do cabeçalho)
+                                if voltou >= p.voltou_parte:
+                                    anterior.tipo = passo.tipo = "transitorio"
+                                    passo.par = anterior
+                        self.passos.append(passo)
+                        self.antes = (self.estado[0].copy(), chegou, passo)
                 self.estado = (np.where(chegou[..., None], lab, self.estado[0]),
                                np.where(chegou, cinza, self.estado[1]).astype(np.float32))
+                if contou:
+                    self.confirmado_em = hora
                 difere = difere & ~chegou
                 self.pendente = None
         self.pendente = (quadro, hora, lab, difere, self.cx, self.cy) if float(difere.sum()) / self.area >= p.minimo else None
+
+
+def _ingrediente(j: Julgado) -> bool:
+    """O juiz vê ingrediente: comida, com o nome de um ingrediente, e nem o "não é ingrediente" do dono nem o pão (as
+    chaves do 7 do cabeçalho; sem a do pão no passo, o pão que volta é comida — como em todo passo)."""
+    return (j.comida() and j.ingrediente is not None and not getattr(j, "nada", False)
+            and not getattr(j, "pao", None))
 
 
 class _Olhar:
@@ -524,8 +660,12 @@ class _Olhar:
         self.abrir, self.juiz, self.p = abrir, juiz, p
         self._quadro: str | None = None
         self._img: np.ndarray | None = None
+        # o que o juiz já disse de cada passo desta leitura (a passagem pelo juiz julga o par antes da conta de sempre)
+        self._julgados: dict[int, Julgado | None] = {}
 
     def _julgar(self, s: Passo, m: _Metade) -> Julgado | None:
+        if id(s) in self._julgados:
+            return self._julgados[id(s)]
         if s.quadro != self._quadro:
             self._quadro, self._img = s.quadro, self.abrir(s.quadro)
         if self._img is None:
@@ -533,7 +673,29 @@ class _Olhar:
         corte = recorte(self._img, janela_do_passo(s, m.k, m.cx0, m.cy0, m.d, m.desde), self.p)
         if corte.shape[0] < 8 or corte.shape[1] < 8:
             return None
-        return self.juiz(corte)
+        j = self._julgados[id(s)] = self.juiz(corte)
+        return j
+
+    def passagens(self, m: _Metade) -> None:
+        """A PASSAGEM PELO JUIZ (o 10 do cabeçalho; `passagem_nota`): o par transitório em que o juiz vê ingrediente nos
+        dois — com a nota de `passagem_nota` ou mais no primeiro e outro nome no segundo — e em que a cena não voltou
+        quase igual (`voltou` abaixo de `passagem_voltou`) é camada sobre camada (a carne → queijo → carne → queijo), não
+        o braço que veio e foi: os dois voltam a ser passos. Os outros pares ficam transitórios, com o que o juiz leu neles
+        (para a conferência ver por que ficaram)."""
+        for b in m.passos:
+            a = b.par
+            if b.tipo != "transitorio" or a is None or a.tipo != "transitorio":
+                continue
+            ja, jb = self._julgar(a, m), self._julgar(b, m)
+            if ja is None or jb is None:
+                continue
+            a.nome, a.nota, b.nome, b.nota = ja.ingrediente, ja.nota, jb.ingrediente, jb.nota
+            if (_ingrediente(ja) and _ingrediente(jb) and ja.nota >= self.p.passagem_nota
+                    and ja.ingrediente != jb.ingrediente
+                    # a cena que voltou quase igual é o que veio e foi, diga o juiz o que disser
+                    and b.voltou is not None and b.voltou < self.p.passagem_voltou):
+                a.tipo = b.tipo = "passo"
+                a.desfeita = b.desfeita = True
 
     def peca(self, m: _Metade) -> bool:
         """A metade é peça do lanche? O começo dela parece comida: o pão, ou o pão que já chegou carregado. Sem começo
@@ -581,20 +743,25 @@ class _Olhar:
 
 @dataclass
 class PassosDoLanche:
-    """Os passos de UM lanche. Enquanto o lugar vive, `ver` a cada quadro (o que se viu de pão na faixa dele); no fim,
-    `ler` abre os quadros de novo, na ordem, e devolve as metades e os passos."""
+    """Os passos de UM lanche. Enquanto o lugar vive, `ver` a cada quadro (o que se viu de pão na faixa dele) e, com os
+    quadros leves, `ver_leve` nos do meio; no fim, `ler` abre os quadros de novo, na ordem, e devolve as metades e os
+    passos."""
 
     p: Parametros = field(default_factory=Parametros)
+    # os quadros de `ver` (de um por segundo): as metades e onde cada uma está no lugar dela saem só deles
     quadros: list[tuple[str, datetime]] = field(default_factory=list)
     pontos: list[Ponto] = field(default_factory=list)
     # a faixa do lugar (a maior vista): a janela que segue não sai dela
     faixa: tuple[float, float] | None = None
+    # TODOS os quadros, na ordem: os de `ver` e os leves (o 8 do cabeçalho) — o passo olha todos
+    todos: list[tuple[str, datetime]] = field(default_factory=list)
 
     def ver(self, quadro: str, hora: datetime, img: np.ndarray, caixas: list[tuple], x0: float, x1: float,
             achados: list[tuple[float, float, float]] | None = None) -> None:
         """Um quadro do lugar: as caixas do detector (x0, y0, x1, y1, ...) com o centro na faixa [x0, x1] e os discos
         de pão da faixa (`achados`, quando quem chama já os tem); cada um com a cor do miolo neste quadro."""
         self.quadros.append((quadro, hora))
+        self.todos.append((quadro, hora))
         self.faixa = (x0, x1) if self.faixa is None else (min(self.faixa[0], x0), max(self.faixa[1], x1))
         for c in caixas:
             cx = (c[0] + c[2]) / 2
@@ -603,6 +770,13 @@ class PassosDoLanche:
                 self.pontos.append(Ponto(quadro, cx, cy, d, True, croma_do_miolo(img, cx, cy, d, self.p)))
         for cx, cy, d in (discos(img, x0, x1, self.p) if achados is None else achados):
             self.pontos.append(Ponto(quadro, cx, cy, d, False, croma_do_miolo(img, cx, cy, d, self.p)))
+
+    def ver_leve(self, quadro: str, hora: datetime) -> None:
+        """Um quadro LEVE do lugar (o 8 do cabeçalho): entre os de um por segundo, só para a conta da cor do passo — não
+        procura pão (as metades saem dos quadros de `ver`), e o quadro só é aberto no fim, em `ler`."""
+        if self.todos and hora <= self.todos[-1][1]:
+            return  # fora de ordem ou repetido: o passo anda só para a frente
+        self.todos.append((quadro, hora))
 
     def ler(self, abrir: Callable[[str], np.ndarray | None], juiz: Juiz | None = None) -> Leitura:
         """As metades e os passos. Com o `juiz` de ingrediente, o 7 do cabeçalho: a peça que não é comida sai antes do
@@ -658,7 +832,8 @@ class PassosDoLanche:
             for m in metades:
                 m.outra_em, m.pode_ir = outra_em, pode_ir
         if metades:
-            for quadro, hora in self.quadros:
+            # o passo olha TODOS os quadros, os leves também (o 8 do cabeçalho)
+            for quadro, hora in self.todos or self.quadros:
                 vivas = [m for m in metades if m.desde is not None and hora >= m.desde and m.mesma_de is None]
                 if not vivas:
                     continue
@@ -678,9 +853,15 @@ class PassosDoLanche:
         fechou = self._fechar(metades)
         if olhar is not None:
             for m in metades:
+                if p.passagem_nota:
+                    olhar.passagens(m)  # o 10 do cabeçalho: antes da conta de sempre, que julga os que voltaram
                 olhar.passos(m)
         passos = sorted((ps for m in metades for ps in m.passos), key=lambda s: (s.hora, s.metade))
-        return Leitura([MetadeVista(m.k, m.cx0, m.cy0, m.d, m.desde, m.pao) for m in metades], passos, fechou, fantasmas)
+        # com a régua do pão (o 9 do cabeçalho): o que ficou de fora, antes do fechamento, das metades que ficaram
+        fora = sorted((s for m in metades for s in m.fora if fechou is None or s.hora < fechou),
+                      key=lambda s: (s.hora, s.metade))
+        return Leitura([MetadeVista(m.k, m.cx0, m.cy0, m.d, m.desde, m.pao) for m in metades], passos, fechou, fantasmas,
+                       fora)
 
     def _fechar(self, metades: list[_Metade]) -> datetime | None:
         """O primeiro passo cujo conteúdo novo é papel fecha o lanche; antes dele, o provisório de cada outra metade;
@@ -699,6 +880,8 @@ class PassosDoLanche:
                 # não for papel (no P7, a sobra da junção das peças às 21:10:43 era o último, com 36%: nada)
                 cands = [d for d in m.descartados if (ultimo is None or d.hora > ultimo) and d.hora < fecho.hora]
                 if cands and cands[-1].parte >= p.provisorio_min and (cands[-1].papel or 0.0) < p.provisorio_papel:
-                    m.passos.append(cands[-1])
+                    # com a régua do pão (o 9 do cabeçalho), o provisório também só dentro do pão — e nunca um de antes
+                    # no lugar dele
+                    (m.fora if m.fora_do_pao(cands[-1]) else m.passos).append(cands[-1])
             m.passos = [s for s in m.passos if s.tipo in ("comeco", "fechou") or s.hora < fecho.hora]
         return fecho.hora

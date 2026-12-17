@@ -109,6 +109,40 @@ JANELA_SEGUE = "FAROL_BANCADA_JANELA_SEGUE"
 # que nunca mostrou cor de pão (o alumínio ao lado) sai. Desligada por padrão; o quanto cada metade mostrou pão vai para o
 # `passos.json` com ela desligada também.
 SEM_FANTASMA = "FAROL_BANCADA_SEM_FANTASMA"
+# O PASSO SÓ DENTRO DO PÃO (17/12/2026; a B0 da bancada pintada — `passos_do_lanche`, o 9): o que chega quase todo no anel
+# em volta do pão (o reflexo do papel laminado, a sujeira no inox) não é passo. Desligada por padrão (o dono liga); o
+# quanto de cada passo caiu dentro do pão vai para o `passos.json` com ela desligada também, para medir a régua.
+SO_DENTRO_DO_PAO = "FAROL_BANCADA_SO_DENTRO_DO_PAO"
+# a régua (`passos_do_lanche.Parametros.dentro_do_pao`): a menor parte do que chegou dentro do disco do pão. Medida em
+# 17/12 nos trechos gravados do canal 4: a 0,4 só saiu o que não era passo (13% dentro); carne de verdade chegou com 52% a
+# 58% dentro (o encaixe puxado pela carne grande, ERR-174, empurra a conta para baixo) e a 0,6 uma delas saiu — a 0,4 fica
+# a margem até o encaixe ser corrigido
+DENTRO_DO_PAO = 0.4
+# A PASSAGEM PELO JUIZ (17/12/2026; a B0 da bancada pintada — `passos_do_lanche`, o 10): a carne → queijo → carne → queijo
+# deixa de virar passagem (o braço que veio e foi) quando o juiz vê ingrediente nos dois do par, de nomes diferentes. Só
+# com o juiz de ingrediente; desligada por padrão (o dono liga); o quanto cada passo voltou à cor de antes vai para o
+# `passos.json` com ela desligada também, para medir a régua.
+PASSAGEM_PELO_JUIZ = "FAROL_BANCADA_PASSAGEM_PELO_JUIZ"
+# a nota (`passos_do_lanche.Parametros.passagem_nota`): a menor do primeiro do par para ele ser camada (medido em 17/12, a
+# carne e o queijo de cima entre 0,69 e 0,76; a mão e o cotovelo que o juiz chamou de ingrediente, entre 0,55 e 0,59). A
+# cena que volta quase igual fica passagem pela trava do `voltou` (`Parametros.passagem_voltou`, 0,95), que não muda aqui
+PASSAGEM_NOTA = 0.65
+# OS QUADROS LEVES (17/12/2026; a B0 da bancada pintada — `passos_do_lanche`, o 8): com esta chave (e a dos passos), entre
+# os quadros de um por segundo a leitura guarda mais quadros só para a conta da cor dos passos ("5" = cinco por segundo, o
+# máximo): a camada coberta em menos de 2 s (o queijo entre as carnes) deixa de sumir. O detector, os pães e as metades
+# seguem a um por segundo. Os leves ficam numa pasta à parte (`passos-leves/`), fora da noite guardada, só enquanto há
+# lanche na bancada, e saem logo depois que os passos do lanche são lidos — a noite guardada segue a ~1 GB por hora, e
+# abaixo da folga do disco nenhum leve é guardado (ERR-156). Desligada por padrão (o dono liga); vazio ou "1" = um por
+# segundo, como sempre.
+PASSOS_POR_S = "FAROL_BANCADA_PASSOS_POR_S"
+MAX_PASSOS_POR_S = 5
+LEVES = "passos-leves"
+# A conta do passo com os quadros leves (`passos_do_lanche.Parametros`, medida nos trechos gravados de 17/12): o que
+# chegou vira passo depois de igual por `CONFIRMA_S_LEVES`; o pedaço que assenta até `JUNTA_S_LEVES` depois entra no passo.
+CONFIRMA_S_LEVES = 0.8
+JUNTA_S_LEVES = 0.5
+# A folga do disco para os leves é conferida de tempos em tempos, nunca a cada quadro.
+FOLGA_LEVES_A_CADA_S = 30.0
 PASTA = "bancada"
 QUADROS = "quadros"
 DENSA = "densa"
@@ -132,12 +166,14 @@ CONFIG_A_CADA_S = 300.0
 # O mesmo erro, de novo, só volta ao registro depois disto (um defeito a cada quadro afogaria o registro: ERR-014).
 REPETE_AVISO_S = 3600.0
 FOLGA_FECHAMENTO_MIN = 30
-# No fim da leitura, quanto se espera pelos passos que ainda estão sendo lidos (um lanche leva ~1–3 s no PC da loja).
+# No fim da leitura, quanto se espera pelos passos que ainda estão sendo lidos (um lanche leva ~1–3 s no PC da loja; com
+# os quadros leves, de 8 a 16 s). Passada a espera, a linha dos passos termina a fila sozinha — e só então os leves saem.
 ESPERA_PASSOS_S = 60.0
 VAZIA, LANCHE = "vazia", "lanche"
 _DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _LINHA = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _QUADRO = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_\d{3}\.jpg$")
+_LEVE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_\d{3}_l\.jpg$")
 _SESSAO = re.compile(r"^(\d{4}-\d{2}-\d{2})_\d{2}h\d{2}$")
 # O que muda de uma vez para outra no texto do erro (o nome do arquivo, os bytes): fora da chave que decide se o registro
 # já disse aquilo — senão o disco cheio, que nomeia um arquivo novo a cada quadro, escreve uma linha por segundo (ERR-156).
@@ -187,6 +223,26 @@ def janela_segue_ligada(valor: str | None) -> bool:
 def sem_fantasma_ligada(valor: str | None) -> bool:
     """`FAROL_BANCADA_SEM_FANTASMA`: os mesmos valores das outras chaves (sem ela, toda metade forte fica)."""
     return guardar_quadros_ligado(valor)
+
+
+def so_dentro_do_pao_ligado(valor: str | None) -> bool:
+    """`FAROL_BANCADA_SO_DENTRO_DO_PAO`: os mesmos valores das outras chaves (sem ela, todo o disco da janela conta)."""
+    return guardar_quadros_ligado(valor)
+
+
+def passagem_pelo_juiz_ligada(valor: str | None) -> bool:
+    """`FAROL_BANCADA_PASSAGEM_PELO_JUIZ`: os mesmos valores das outras chaves (sem ela, a passagem é só pela cor)."""
+    return guardar_quadros_ligado(valor)
+
+
+def passos_por_s(valor: str | None) -> int:
+    """`FAROL_BANCADA_PASSOS_POR_S`: quantos quadros por segundo o passo olha, de 1 a `MAX_PASSOS_POR_S`; vazio, o que não
+    é número ou fora disso = 1 (como sempre)."""
+    try:
+        n = int((valor or "").strip())
+    except ValueError:
+        return 1
+    return n if 1 <= n <= MAX_PASSOS_POR_S else 1
 
 
 def contorno(mascara: np.ndarray, tamanho: tuple[int, int]) -> list[list[list[int]]]:
@@ -241,6 +297,22 @@ def _arredondado(v: float | None) -> float | None:
 def livre_no_disco(pasta: Path) -> int:
     """Os bytes livres no disco da pasta (o erro de quem pergunta sobe: quem chama decide)."""
     return shutil.disk_usage(pasta).free
+
+
+def apagar_leves_que_sobraram(pasta_do_canal: Path) -> int:
+    """Os quadros leves que sobraram de um processo que parou com eles no disco não servem a ninguém: saem, só os leves
+    (pelo nome). Uma vez por processo, no começo do laço do canal — nunca no começo de cada leitura: a leitura que recomeça
+    porque a configuração mudou não mexe nos leves da anterior, cujos passos a linha dos passos ainda pode estar lendo.
+    Devolve quantos saíram."""
+    leves = pasta_do_canal / LEVES
+    if not leves.is_dir():
+        return 0
+    saiu = 0
+    for arquivo in leves.iterdir():
+        if arquivo.is_file() and _LEVE.match(arquivo.name):
+            arquivo.unlink(missing_ok=True)
+            saiu += 1
+    return saiu
 
 
 def _chave_do_aviso(texto: str) -> str:
@@ -349,6 +421,10 @@ class _Contas:
     passos: int = 0
     erros_passos: int = 0
     ms: float = 0.0
+    # os quadros leves (o 8 de `passos_do_lanche`): os guardados, o tempo deles e os que a folga do disco não deixou
+    leves: int = 0
+    ms_leves: float = 0.0
+    leves_sem_folga: int = 0
 
 
 class LeituraDoCanal:
@@ -358,12 +434,11 @@ class LeituraDoCanal:
         self, canal: int, zona: Zona, fluxo: Fluxo, detector: treino_lanches.Detector,
         perfil: treino_lanches.PerfilDaBancada, pasta: Path, *, relogio: Callable[[], datetime] = datetime.now,
         guardar_quadros: bool = False, passos: bool = False, juiz_de: Callable[[], Juiz | None] | None = None,
-        janela_segue: bool = False, sem_fantasma: bool = False,
+        janela_segue: bool = False, sem_fantasma: bool = False, passos_por_s: int = 1,
+        livre: Callable[[Path], int] = livre_no_disco, so_dentro_do_pao: bool = False,
+        passagem_pelo_juiz: bool = False,
     ) -> None:
         self.canal, self.zona, self.fluxo, self.detector, self.perfil = canal, zona, fluxo, detector, perfil
-        # a janela que segue (`FAROL_BANCADA_JANELA_SEGUE`): os passos de cada lanche com a janela andando com a peça; sem
-        # as metades fantasmas (`FAROL_BANCADA_SEM_FANTASMA`)
-        self._parametros_dos_passos = Parametros(segue=janela_segue, sem_fantasma=sem_fantasma)
         self.pasta = Path(pasta)
         self._relogio = relogio
         self.guardar = guardar_quadros
@@ -372,11 +447,39 @@ class LeituraDoCanal:
         if passos and not guardar_quadros:
             _log.warning("bancada ao vivo, canal %d: os passos do lanche releem os quadros guardados — ligue também %s; "
                          "sigo sem os passos", canal, GUARDAR)
+        # os quadros leves (`FAROL_BANCADA_PASSOS_POR_S`; o 8 de `passos_do_lanche`): só com os passos
+        self.passos_por_s = max(1, int(passos_por_s)) if self.ler_passos else 1
+        leves = self.passos_por_s > 1
+        # a janela que segue (`FAROL_BANCADA_JANELA_SEGUE`): os passos de cada lanche com a janela andando com a peça; sem
+        # as metades fantasmas (`FAROL_BANCADA_SEM_FANTASMA`); com os leves, o parado por tempo e o pedaço que assenta;
+        # o passo só dentro do pão (`FAROL_BANCADA_SO_DENTRO_DO_PAO`); e a passagem pelo juiz
+        # (`FAROL_BANCADA_PASSAGEM_PELO_JUIZ`: sem o juiz, não muda nada)
+        self._parametros_dos_passos = Parametros(
+            segue=janela_segue, sem_fantasma=sem_fantasma,
+            confirma_s=CONFIRMA_S_LEVES if leves else 0.0, junta_s=JUNTA_S_LEVES if leves else 0.0,
+            dentro_do_pao=DENTRO_DO_PAO if so_dentro_do_pao else 0.0,
+            passagem_nota=PASSAGEM_NOTA if passagem_pelo_juiz else 0.0,
+        )
+        self._livre = livre
+        # os leves guardados (só a linha da leitura mexe), os lanches que esperam a leitura dos passos (as duas linhas:
+        # com a trava), o último quadro de um por segundo e a última conferência da folga do disco
+        self.leves: Path | None = None
+        self._leves: deque[tuple[datetime, Path]] = deque()
+        self._lendo: dict[int, datetime] = {}
+        self._ultimo_pleno: datetime | None = None
+        self._folga_leves: tuple[float, bool] | None = None
+        if leves:
+            # os que sobraram de um processo que parou saem no começo do laço do canal (`apagar_leves_que_sobraram`), não
+            # aqui: os da leitura anterior deste processo podem estar sendo lidos pelos passos dela
+            self.leves = self.pasta / LEVES
+            self.leves.mkdir(parents=True, exist_ok=True)
         # O juiz de ingrediente é pedido a cada lanche: ele fica pronto quando a base da loja desce, e muda com ela.
         self._juiz_de = juiz_de if self.ler_passos else None
         self.passos: dict[int, PassosDoLanche] = {}
         self._fila_passos: queue.Queue = queue.Queue()
         self._trabalhador: threading.Thread | None = None
+        # o marcador do fim já foi para a fila dos passos (vai uma vez só, no fim da leitura)
+        self._fim_pedido = False
         self._avisos_passos: dict[str, float] = {}
         # A linha do tempo recebe da leitura e da linha dos passos: uma escrita por vez.
         self._trava = threading.RLock()
@@ -423,6 +526,9 @@ class LeituraDoCanal:
         with self._trava:
             c = self.contas
             extras = {"passos": c.passos, "errosPassos": c.erros_passos} if self.ler_passos else {}
+            if self.leves is not None:
+                extras.update(leves=c.leves, msPorLeve=round(c.ms_leves / c.leves) if c.leves else None,
+                              levesSemFolga=c.leves_sem_folga)
             self.anotar(
                 quando, "resumo", quadros=c.quadros, msPorQuadro=round(c.ms / c.quadros) if c.quadros else None,
                 semQuadro=c.sem_quadro, repetidos=c.repetidos, lanches=c.lanches, lugaresSemLanche=c.lugares_sem_lanche,
@@ -444,8 +550,13 @@ class LeituraDoCanal:
             # O fluxo não trouxe quadro novo desde a última vez: o mesmo quadro não conta duas vezes.
             self.contas.repetidos += 1
             return False
+        if (self.leves is not None and self._ultimo_pleno is not None
+                and (quando - self._ultimo_pleno).total_seconds() < A_CADA_S - 0.5 / self.passos_por_s):
+            # entre os quadros de um por segundo: o quadro leve, só para os passos
+            return self._quadro_leve(quando, imagem)
         comeco = time.perf_counter()
         self._anterior = quando
+        self._ultimo_pleno = quando
         if self._proximo_resumo is None:
             self._proximo_resumo = quando + timedelta(seconds=RESUMO_A_CADA_S)
         nome = f"{quando:%Y-%m-%d_%H-%M-%S}_{quando.microsecond // 1000:03d}.jpg"
@@ -477,11 +588,73 @@ class LeituraDoCanal:
             self._ver_passos(nome, quando, img, caixas)
         self._mudar_estado(quando)
         self._soltar_quadros(quando)
+        self._soltar_leves(quando)
         self.contas.quadros += 1
         self.contas.ms += 1000 * (time.perf_counter() - comeco)
         if quando >= self._proximo_resumo:
             self._resumir(quando)
         return True
+
+    def _quadro_leve(self, quando: datetime, imagem: Any) -> bool:
+        """Um quadro LEVE (o 8 de `passos_do_lanche`): só com lanche na bancada e com folga no disco. Guardado na pasta
+        dos leves (fora da noite guardada) e anotado nos passos de cada lugar vivo; o detector e o seguidor não olham."""
+        if not self.lugares.ativos:
+            return False
+        if not self._cabe_leve():
+            self.contas.leves_sem_folga += 1
+            return False
+        comeco = time.perf_counter()
+        self._anterior = quando
+        nome = f"{quando:%Y-%m-%d_%H-%M-%S}_{quando.microsecond // 1000:03d}_l.jpg"
+        destino = self.leves / nome
+        # gravado como os de um por segundo: a conta da cor é a mesma, no mesmo recorte gravado
+        guardar_recorte(imagem, self.zona, destino)
+        self._leves.append((quando, destino))
+        try:
+            for l in self.lugares.ativos:
+                self.passos.setdefault(l.n, PassosDoLanche(self._parametros_dos_passos)).ver_leve(nome, quando)
+        except Exception as e:  # noqa: BLE001
+            self._avisar_passos(f"{type(e).__name__}: {e}")
+        self.contas.leves += 1
+        self.contas.ms_leves += 1000 * (time.perf_counter() - comeco)
+        return True
+
+    def _cabe_leve(self) -> bool:
+        """A folga do disco para os quadros leves (ERR-156): abaixo de `FOLGA_DO_DISCO_GB` livres, nenhum leve — os passos
+        seguem a um por segundo até a folga voltar. Conferida a cada `FOLGA_LEVES_A_CADA_S` segundos, nunca a cada quadro;
+        sem conseguir medir o disco, também nenhum. O registro diz quando falta, uma vez a cada vez que falta."""
+        agora = time.monotonic()
+        if self._folga_leves is None or agora - self._folga_leves[0] >= FOLGA_LEVES_A_CADA_S:
+            try:
+                cabe = self._livre(self.pasta) >= FOLGA_DO_DISCO_GB * 2**30
+            except OSError:
+                cabe = False
+            if not cabe and (self._folga_leves is None or self._folga_leves[1]):
+                _log.warning(
+                    "bancada ao vivo, canal %d: o disco tem menos de %.0f GB livres (a folga), ou não deu para medir — "
+                    "os quadros leves param e os passos seguem a um quadro por segundo até a folga voltar",
+                    self.canal, FOLGA_DO_DISCO_GB,
+                )
+            self._folga_leves = (agora, cabe)
+        return self._folga_leves[1]
+
+    def _soltar_leves(self, quando: datetime) -> None:
+        """Os quadros leves que nenhum lanche usa saem do disco: os de antes do começo do lanche mais antigo que está na
+        bancada, que acabou e ainda espera a volta do movido (`recentes`: só depois dela os passos dele são pedidos, e
+        ele ainda pode voltar à bancada), ou que espera a leitura dos passos."""
+        if not self._leves:
+            return
+        inicios = [l.inicio for l in self.lugares.ativos] + [l.inicio for l in self.lugares.recentes]
+        with self._trava:
+            inicios += list(self._lendo.values())
+        em_uso = min(inicios, default=quando)
+        while self._leves and self._leves[0][0] < em_uso:
+            _, arquivo = self._leves.popleft()
+            arquivo.unlink(missing_ok=True)
+
+    def _arquivo_do_quadro(self, quadro: str) -> Path:
+        """Onde está o quadro: os leves na pasta deles; os de um por segundo, com os quadros da leitura."""
+        return (self.leves if self.leves is not None and _LEVE.match(quadro) else self.quadros) / quadro
 
     def _terminou(self, a: treino_lanches.Trilha, encerrado: str | None = None) -> None:
         """Uma trilha do pão terminou: a pasta dos recortes (o que a identificação lê) e o evento `trilha`."""
@@ -548,6 +721,9 @@ class LeituraDoCanal:
                 target=self._trabalhar, name=f"farol-passos-{self.canal}", daemon=True,
             )
             self._trabalhador.start()
+        # os quadros leves deste lanche ficam no disco até a leitura dos passos dele terminar
+        with self._trava:
+            self._lendo[l.n] = l.inicio
         self._fila_passos.put((l, passos))
 
     def _trabalhar(self) -> None:
@@ -555,11 +731,16 @@ class LeituraDoCanal:
             trabalho = self._fila_passos.get()
             try:
                 if trabalho is None:
+                    # o fim da leitura: lida a fila inteira, os quadros leves já não servem a ninguém
+                    self._apagar_leves()
                     return
                 self._ler_passos(*trabalho)
             except Exception as e:  # noqa: BLE001
                 self._avisar_passos(f"{type(e).__name__}: {e}")
             finally:
+                if trabalho is not None:
+                    with self._trava:
+                        self._lendo.pop(trabalho[0].n, None)
                 self._fila_passos.task_done()
 
     def _ler_passos(self, l: Lugar, passos: PassosDoLanche) -> None:
@@ -567,7 +748,7 @@ class LeituraDoCanal:
         `passos.json` numa pasta ao lado das do lanche e o evento `passos` na linha do tempo. Com o juiz de ingrediente,
         cada passo leva o nome e a nota, e o evento diz quantos ficaram de fora por não ter ingrediente."""
         juiz = self._juiz_de() if self._juiz_de is not None else None
-        leitura = passos.ler(lambda q: treino_lanches.ler_imagem(self.quadros / q), juiz=juiz)
+        leitura = passos.ler(lambda q: treino_lanches.ler_imagem(self._arquivo_do_quadro(q)), juiz=juiz)
         dia = self.pasta / f"{l.inicio:%Y-%m-%d}"
         nome = f"passos-{l.inicio:%Hh%Mm%S}-{l.n}"
         pasta = dia / nome
@@ -576,7 +757,7 @@ class LeituraDoCanal:
         registros = []
         for s in leitura.passos:
             arquivo, linhas = None, []
-            img = treino_lanches.ler_imagem(self.quadros / s.quadro) if s.quadro else None
+            img = treino_lanches.ler_imagem(self._arquivo_do_quadro(s.quadro)) if s.quadro else None
             janela = None
             if s.metade in metades:
                 m = metades[s.metade]
@@ -584,13 +765,28 @@ class LeituraDoCanal:
             if img is not None and janela is not None:
                 # a janela DO PASSO: com a janela que segue, onde ela estava naquela hora
                 corte = recorte_da_metade(img, janela)
-                arquivo = f"{s.hora:%Hh%Mm%S}-m{s.metade}-{s.tipo}.jpg"
+                # com os quadros leves, com o milésimo: dois passos da mesma metade cabem no mesmo segundo, e o recorte
+                # de um não pode apagar o do outro (sem eles, o nome de sempre)
+                ms = f"-{s.hora.microsecond // 1000:03d}" if self.leves is not None else ""
+                arquivo = f"{s.hora:%Hh%Mm%S}{ms}-m{s.metade}-{s.tipo}.jpg"
                 if not imagens.escrever(pasta / arquivo, corte, [cv2.IMWRITE_JPEG_QUALITY, 90]):
                     arquivo = None
                 elif s.mascara is not None and s.mascara.any():
                     linhas = contorno(s.mascara, corte.shape[:2])
             registro = {"hora": _iso(s.hora), "metade": s.metade, "tipo": s.tipo, "parte": s.parte,
                         "papel": s.papel, "recorte": arquivo, "contorno": linhas}
+            if s.dentro is not None:
+                # do que chegou, quanto caiu dentro do pão (`passos_do_lanche`, o 9) — sempre, para medir a régua
+                registro["dentro"] = s.dentro
+            if s.voltou is not None:
+                # o quanto voltou à cor de antes do passo anterior (`passos_do_lanche`, o 10) — sempre, para medir a régua
+                registro["voltou"] = s.voltou
+            if s.desfeita:
+                registro["passagemDesfeita"] = True  # com a passagem pelo juiz: o par era camada, não o braço
+            if s.encaixe is not None:
+                # onde o estado assentado coube no quadro que confirmou o passo (`passos_do_lanche`): para medir se o
+                # encaixe anda atrás do que chegou
+                registro["encaixe"] = list(s.encaixe)
             if janela is not None and (round(janela.cx) != round(metades[s.metade].cx)
                                        or round(janela.cy) != round(metades[s.metade].cy)):
                 registro.update(x=round(janela.cx), y=round(janela.cy))  # a janela andou com a peça
@@ -610,10 +806,18 @@ class LeituraDoCanal:
             resumo["fantasmas"] = [{"x": round(m.cx), "y": round(m.cy), "d": round(m.d), "pao": _arredondado(m.pao)}
                                    for m in leitura.fantasmas]
         extras: dict[str, Any] = {}
+        if leitura.fora_do_pao:
+            # com a régua do pão: o que chegou quase todo fora dele e não foi passo (sem recorte: não vai à conferência)
+            resumo["foraDoPao"] = [{"hora": _iso(s.hora), "metade": s.metade, "tipo": s.tipo, "parte": s.parte,
+                                    "dentro": s.dentro} for s in leitura.fora_do_pao]
+            extras["foraDoPao"] = len(leitura.fora_do_pao)
         if juiz is not None:
             resumo["juiz"] = True
-            extras = {"juiz": True, "vazios": sum(1 for s in leitura.passos if s.tipo == "vazio"),
-                      "saiu": sum(1 for s in leitura.passos if s.tipo == "saiu")}
+            extras.update(juiz=True, vazios=sum(1 for s in leitura.passos if s.tipo == "vazio"),
+                          saiu=sum(1 for s in leitura.passos if s.tipo == "saiu"))
+            desfeitas = sum(1 for s in leitura.passos if s.desfeita)
+            if desfeitas:
+                extras["passagensDesfeitas"] = desfeitas // 2  # os pares que o juiz desfez (os dois passos de cada um)
         (pasta / "passos.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=1), encoding="utf-8")
         self.anotar(
             l.fim or l.inicio, "passos", lugar=l.n, metades=len(leitura.metades),
@@ -624,12 +828,28 @@ class LeituraDoCanal:
             self.contas.passos += 1
 
     def _esperar_passos(self, espera_s: float) -> None:
-        """Os passos pedidos terminam antes de a leitura fechar (até `espera_s`); a linha dos passos acaba."""
+        """Os passos pedidos terminam antes de a leitura fechar (até `espera_s`); a linha dos passos acaba (passada a
+        espera, ela termina a fila sozinha)."""
         if self._trabalhador is None:
             return
-        self._fila_passos.put(None)
+        self._pedir_fim()
         self._trabalhador.join(espera_s)
-        self._trabalhador = None
+
+    def _pedir_fim(self) -> None:
+        """O marcador do fim na fila dos passos, uma vez só: a linha dos passos lê o que falta, apaga os leves e acaba."""
+        if not self._fim_pedido:
+            self._fim_pedido = True
+            self._fila_passos.put(None)
+
+    def _apagar_leves(self) -> None:
+        """Todos os quadros leves desta leitura saem do disco (o que não sair fica para o começo do próximo processo)."""
+        with self._trava:
+            while self._leves:
+                arquivo = self._leves.popleft()[1]
+                try:
+                    arquivo.unlink(missing_ok=True)
+                except OSError as e:
+                    self._avisar_passos(f"{type(e).__name__}: {e}")
 
     def _mudar_estado(self, quando: datetime) -> None:
         estado = LANCHE if self.seguidor.ativos else VAZIA
@@ -672,6 +892,13 @@ class LeituraDoCanal:
                 arquivo = self._guardados.popleft()[1]
                 if not self.guardar:
                     arquivo.unlink(missing_ok=True)
+            # os quadros leves só servem aos passos: lidos os passos, saem já; com a linha dos passos ainda lendo (passou
+            # de `ESPERA_PASSOS_S`, ou a leitura caiu antes da espera), quem os apaga é ela, ao terminar a fila — nunca
+            # no meio da leitura de um lanche
+            if self._trabalhador is not None and self._trabalhador.is_alive():
+                self._pedir_fim()
+            else:
+                self._apagar_leves()
 
 
 @dataclass
@@ -712,13 +939,21 @@ class BancadaAoVivo:
         livre: Callable[[Path], int] = livre_no_disco,
         janela_segue: bool = False,
         sem_fantasma: bool = False,
+        passos_por_s: int = 1,
+        so_dentro_do_pao: bool = False,
+        passagem_pelo_juiz: bool = False,
     ) -> None:
         self.caminho_config = Path(caminho_config)
         self.canais = list(canais)
         self.guardar_quadros = guardar_quadros
         self.passos = passos
+        # os quadros leves (`FAROL_BANCADA_PASSOS_POR_S`): só com os passos e a noite guardada; o laço anda mais rápido e
+        # a leitura de cada canal decide qual quadro é o de um por segundo
+        self.passos_por_s = max(1, int(passos_por_s)) if passos and guardar_quadros else 1
         self.juiz_de = juiz_de
         self.sem_fantasma = sem_fantasma
+        self.so_dentro_do_pao = so_dentro_do_pao
+        self.passagem_pelo_juiz = passagem_pelo_juiz
         self.janela_segue = janela_segue
         self.raiz = self.caminho_config.parent / PASTA
         self._livre = livre
@@ -782,10 +1017,13 @@ class BancadaAoVivo:
                         c.canal, pecas["zona"], fluxo, pecas["detector"], pecas["perfil"], self.pasta_do_canal(c.canal),
                         relogio=self._relogio, guardar_quadros=self.guardar_quadros, passos=self.passos,
                         juiz_de=self.juiz_de, janela_segue=self.janela_segue, sem_fantasma=self.sem_fantasma,
+                        passos_por_s=self.passos_por_s, livre=self._livre, so_dentro_do_pao=self.so_dentro_do_pao,
+                        passagem_pelo_juiz=self.passagem_pelo_juiz,
                     )
                     c.chave, c.motivo_dito = nova, None
                     c.leitura.anotar(self._relogio(), "ligada")
-                    _log.info("bancada ao vivo, canal %d: lendo um quadro por segundo", c.canal)
+                    _log.info("bancada ao vivo, canal %d: lendo um quadro por segundo%s", c.canal,
+                              f", e os passos a {self.passos_por_s} por segundo" if self.passos_por_s > 1 else "")
             if agora_s >= c.limpar_em:
                 c.limpar_em = agora_s + self.limpeza_a_cada_s
                 self._limpar(c, agora_s)
@@ -833,10 +1071,20 @@ class BancadaAoVivo:
 
     def _rodar_canal(self, canal: int) -> None:
         c = CanalAoVivo(canal)
+        # com os quadros leves, uma volta a cada fração do segundo (a leitura do canal decide qual é o quadro de um por
+        # segundo e qual é leve; sem lanche na bancada, o leve nem se guarda)
+        periodo = self.a_cada_s / self.passos_por_s
+        # os leves que sobraram do processo anterior (uma vez por processo: este laço começa uma vez só)
+        try:
+            saiu = apagar_leves_que_sobraram(self.pasta_do_canal(canal))
+            if saiu:
+                _log.info("bancada ao vivo, canal %d: %d quadros leves de antes saíram do disco", canal, saiu)
+        except OSError as e:
+            _log.warning("bancada ao vivo, canal %d: os quadros leves de antes não saíram (%s); sigo", canal, e)
         while not self._parar.is_set():
             comeco = time.monotonic()
             self.passo(c, comeco)
-            self._parar.wait(max(0.0, self.a_cada_s - (time.monotonic() - comeco)))
+            self._parar.wait(max(0.0, periodo - (time.monotonic() - comeco)))
         self.fechar(c, "o agente parou")
 
     # ───────────────────────────── ligar e desligar ─────────────────────────────
