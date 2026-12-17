@@ -1,0 +1,1952 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Farol · Bancada pintada</title>
+<meta name="claude:search" content="Protótipo navegável da conferência da bancada de montagem do Farol: cada lanche montado aparece com os ingredientes pintados em cores, os pedidos abertos no KDS ao lado e o treino automático pelo pedido. Abas para a gaveta do lanche, os ingredientes com cor e meta, o cartão do treino automático e as notas com as decisões. Visual de console, claro e escuro, com a bancada desenhada. Também chamado de bancada pintada ou conferência do lanche inteiro.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800;900&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* =====================================================================
+   Protótipo: a bancada pintada (17/12/2026) — Treinamento do console.
+   Tokens copiados de web/app/globals.css (padrão Comanda), os dois temas
+   pelo data-tema como o console. Toda classe leva o prefixo ban- (V47).
+   ===================================================================== */
+:root {
+  color-scheme: light;
+  --fundo: 243 241 234; --painel: 255 255 255; --painel-2: 234 230 219; --realce: 227 222 209;
+  --borda: 216 210 196; --borda-forte: 189 182 166; --tinta: 27 26 23; --suave: 98 94 86;
+  --marca: 36 34 31; --sobre-marca: 243 241 234; --facho: 242 179 0; --facho-tinta: 122 86 0;
+  --facho-leve: 252 239 196; --ok: 47 122 44; --ok-leve: 226 241 222; --critico: 194 50 30;
+  --critico-leve: 251 228 222; --graf-ok: 158 205 150; --graf-na: 210 204 190;
+  --sombra-1: 0 1px 2px rgb(27 26 23 / 0.07), 0 6px 16px -10px rgb(27 26 23 / 0.25);
+  --sombra-2: 0 18px 40px -16px rgb(27 26 23 / 0.4);
+  --veu: rgb(20 18 16 / 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema='claro']) {
+    color-scheme: dark;
+    --fundo: 21 20 18; --painel: 35 33 29; --painel-2: 29 27 24; --realce: 46 43 38;
+    --borda: 53 50 44; --borda-forte: 74 70 62; --tinta: 243 239 230; --suave: 181 174 159;
+    --marca: 243 239 230; --sobre-marca: 21 20 18; --facho: 245 188 26; --facho-tinta: 245 188 26;
+    --facho-leve: 51 42 14; --ok: 110 196 102; --ok-leve: 24 42 22; --critico: 245 110 88;
+    --critico-leve: 56 24 20; --graf-ok: 52 104 48; --graf-na: 62 58 51;
+    --sombra-1: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+    --sombra-2: 0 18px 40px -16px rgb(0 0 0 / 0.8);
+    --veu: rgb(0 0 0 / 0.62);
+  }
+}
+:root[data-tema='escuro'] {
+  color-scheme: dark;
+  --fundo: 21 20 18; --painel: 35 33 29; --painel-2: 29 27 24; --realce: 46 43 38;
+  --borda: 53 50 44; --borda-forte: 74 70 62; --tinta: 243 239 230; --suave: 181 174 159;
+  --marca: 243 239 230; --sobre-marca: 21 20 18; --facho: 245 188 26; --facho-tinta: 245 188 26;
+  --facho-leve: 51 42 14; --ok: 110 196 102; --ok-leve: 24 42 22; --critico: 245 110 88;
+  --critico-leve: 56 24 20; --graf-ok: 52 104 48; --graf-na: 62 58 51;
+  --sombra-1: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+  --sombra-2: 0 18px 40px -16px rgb(0 0 0 / 0.8);
+  --veu: rgb(0 0 0 / 0.62);
+}
+:root[data-tema='claro'] { color-scheme: light; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100%;
+  background: rgb(var(--fundo)); color: rgb(var(--tinta));
+  font: 400 14px/1.45 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid rgb(var(--facho)); outline-offset: 2px; }
+.ban-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ban-ic { width: 18px; height: 18px; flex-shrink: 0; }
+.ban-ic--p { width: 15px; height: 15px; }
+.ban-mono { font-family: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace; font-variant-numeric: tabular-nums; }
+.ban-ajuda { font-size: 12px; line-height: 1.45; color: rgb(var(--suave)); }
+.ban-nome-campo { font-size: 12.5px; font-weight: 600; color: rgb(var(--tinta)); }
+
+/* ---------- a página e a moldura do protótipo ---------- */
+.ban-pagina {
+  max-width: 1320px; margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(48px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  display: flex; flex-direction: column; gap: 18px;
+}
+@media (min-width: 640px) { .ban-pagina { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); } }
+.ban-moldura {
+  position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  border: 1.5px dashed rgb(var(--borda-forte)); border-radius: 18px; background: rgb(var(--painel-2));
+}
+.ban-moldura-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ban-selo {
+  display: inline-block; padding: 3px 9px; border-radius: 999px;
+  background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 600 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase;
+}
+.ban-h1 { font: 900 32px/1.05 'Big Shoulders Display', 'Hanken Grotesk', sans-serif; text-transform: uppercase; letter-spacing: .005em; }
+@media (min-width: 768px) { .ban-h1 { font-size: 40px; } }
+.ban-moldura-texto { max-width: 84ch; color: rgb(var(--suave)); font-size: 13.5px; }
+.ban-controles { display: flex; flex-direction: column; gap: 10px; }
+.ban-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ban-grupo-nome {
+  flex: 0 0 auto; min-width: 76px;
+  font: 600 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: rgb(var(--suave));
+}
+.ban-estado {
+  min-height: 34px; max-width: 100%; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel)); color: rgb(var(--tinta));
+  font: 600 13px/1.25 'Hanken Grotesk', sans-serif; text-align: left;
+}
+.ban-estado:hover { border-color: rgb(var(--suave)); }
+.ban-estado[aria-pressed='true'] { background: rgb(var(--marca)); border-color: rgb(var(--marca)); color: rgb(var(--sobre-marca)); }
+.ban-explica { padding: 10px 12px; border-radius: 10px; background: rgb(var(--painel)); border: 1px solid rgb(var(--borda)); font-size: 13px; }
+
+/* ---------- peças do console (pecas.tsx, botao.tsx) ---------- */
+.ban-cartao { min-width: 0; border-radius: 22px; border: 1px solid rgb(var(--borda) / .6); background: rgb(var(--painel)); box-shadow: var(--sombra-1); }
+.ban-botao {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; max-width: 100%; padding: 4px 16px; border-radius: 999px; border: 1px solid transparent;
+  font: 800 15px/1.25 'Big Shoulders Display', 'Hanken Grotesk', sans-serif; letter-spacing: .05em; text-transform: uppercase;
+  text-align: center; white-space: normal;
+}
+@media (max-width: 767px) { .ban-botao { min-height: 44px; } }
+.ban-botao--primario { background: rgb(var(--marca)); color: rgb(var(--sobre-marca)); }
+.ban-botao--secundario { background: rgb(var(--painel)); color: rgb(var(--tinta)); border-color: rgb(var(--borda-forte)); box-shadow: var(--sombra-1); }
+.ban-botao--fantasma { background: transparent; color: rgb(var(--tinta)); }
+.ban-botao--fantasma:hover { background: rgb(var(--realce)); }
+.ban-botao--mini { min-height: 32px; padding: 3px 12px; font-size: 14px; }
+@media (max-width: 767px) { .ban-botao--mini { min-height: 40px; } }
+.ban-botao--icone { width: 40px; min-width: 40px; padding: 0; }
+@media (max-width: 767px) { .ban-botao--icone { width: 44px; min-width: 44px; } }
+.ban-botao[aria-pressed='true'] { background: rgb(var(--marca)); color: rgb(var(--sobre-marca)); border-color: rgb(var(--marca)); }
+.ban-botao:disabled { cursor: not-allowed; background: rgb(var(--painel-2)); color: rgb(var(--suave)); border: 1px dashed rgb(var(--borda-forte)); box-shadow: none; }
+.ban-kbd {
+  display: inline-block; padding: 0 6px; border-radius: 6px; border: 1px solid currentColor;
+  font: 600 11px/1.5 'JetBrains Mono', monospace; letter-spacing: 0; text-transform: none;
+}
+.ban-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 10px; border-radius: 999px;
+  font: 500 12px/1.35 'Hanken Grotesk', sans-serif; overflow-wrap: anywhere;
+}
+.ban-chip--neutro { background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.ban-chip--ok { background: rgb(var(--ok-leve)); color: rgb(var(--ok)); }
+.ban-chip--atencao { background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.ban-chip--critico { background: rgb(var(--critico-leve)); color: rgb(var(--critico)); }
+.ban-chip--vazado { color: rgb(var(--suave)); box-shadow: inset 0 0 0 1px rgb(var(--borda-forte)); }
+.ban-chip--exemplo {
+  background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 600 11px/1.4 'JetBrains Mono', monospace; letter-spacing: .06em; text-transform: uppercase;
+}
+.ban-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ban-alerta { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+.ban-alerta > .ban-ic { margin-top: 1px; }
+.ban-alerta-texto { min-width: 0; flex: 1 1 auto; }
+.ban-alerta b { font-weight: 600; }
+.ban-alerta--neutro { border: 1px solid rgb(var(--borda)); background: rgb(var(--painel-2)); color: rgb(var(--suave)); }
+.ban-alerta--atencao { background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.ban-alerta--critico { background: rgb(var(--critico-leve)); color: rgb(var(--critico)); }
+.ban-alerta--ok { background: rgb(var(--ok-leve)); color: rgb(var(--ok)); }
+.ban-vazio {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px; text-align: center;
+  border: 1.5px dashed rgb(var(--borda-forte)); border-radius: 22px;
+}
+.ban-vazio-icone { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.ban-vazio-titulo { font: 900 28px/1.05 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+@media (min-width: 768px) { .ban-vazio-titulo { font-size: 34px; } }
+.ban-vazio-texto { max-width: 56ch; color: rgb(var(--suave)); }
+.ban-osso {
+  display: block; border-radius: 10px;
+  background: linear-gradient(90deg, rgb(var(--realce)) 25%, rgb(var(--painel-2)) 45%, rgb(var(--realce)) 65%);
+  background-size: 300% 100%; animation: ban-brilho 1.4s ease-in-out infinite;
+}
+@keyframes ban-brilho { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.ban-entrada {
+  min-height: 40px; width: 100%; max-width: 320px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel)); color: rgb(var(--tinta)); font-size: 14px;
+}
+.ban-entrada:hover { border-color: rgb(var(--suave)); }
+
+/* ---------- o console: cabeçalho, abas, segmentado ---------- */
+.ban-console { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ban-trilha { font: 500 12px/1.4 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.ban-cab { display: flex; flex-direction: column; gap: 8px; }
+.ban-cab-sobre {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 500 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .1em; text-transform: uppercase; color: rgb(var(--suave));
+}
+.ban-cab-titulo {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  font: 900 40px/1 'Big Shoulders Display', sans-serif; text-transform: uppercase;
+}
+@media (min-width: 768px) { .ban-cab-titulo { font-size: 56px; } }
+.ban-cab-texto { max-width: 74ch; color: rgb(var(--suave)); }
+.ban-abas { display: flex; flex-wrap: wrap; column-gap: 4px; border-bottom: 1px solid rgb(var(--borda)); }
+.ban-aba {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  border: 0; background: none; color: rgb(var(--suave)); font: 600 14px/1.3 'Hanken Grotesk', sans-serif; white-space: nowrap;
+}
+@media (max-width: 639px) { .ban-aba { padding: 0 10px; } }
+.ban-aba::after {
+  content: ''; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px;
+  background: rgb(var(--facho)); transform: scaleX(0); transition: transform .2s;
+}
+.ban-aba:hover { color: rgb(var(--tinta)); }
+.ban-aba[aria-selected='true'] { color: rgb(var(--tinta)); }
+.ban-aba[aria-selected='true']::after { transform: scaleX(1); }
+.ban-aba-conta { font: 500 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.ban-novo {
+  padding: 1px 6px; border-radius: 999px; background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 700 10.5px/1.3 'Hanken Grotesk', sans-serif; letter-spacing: .06em; text-transform: uppercase;
+}
+.ban-painel-aba { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ban-seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.ban-seg-op {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; max-width: 100%;
+  padding: 2px 14px; border-radius: 999px; border: 1px solid rgb(var(--borda-forte));
+  background: rgb(var(--painel)); color: rgb(var(--tinta)); box-shadow: var(--sombra-1);
+  font: 800 15px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .05em; text-transform: uppercase; text-align: center;
+}
+.ban-seg-op[aria-pressed='true'] { transform: translateY(2px); background: rgb(var(--marca)); border-color: rgb(var(--marca)); color: rgb(var(--sobre-marca)); box-shadow: none; }
+
+/* ---------- a lista de lanches ---------- */
+.ban-lista { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.ban-lista > li + li { border-top: 1px solid rgb(var(--borda)); }
+.ban-linha {
+  display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 16px;
+  border: 0; background: transparent; color: rgb(var(--tinta)); text-align: left;
+}
+@media (max-width: 639px) { .ban-linha { padding: 10px 12px; gap: 10px; } }
+.ban-linha:hover, .ban-linha:focus-visible { background: rgb(var(--painel-2)); }
+.ban-linha:focus-visible { outline-offset: -3px; }
+.ban-minis { display: flex; gap: 6px; flex-shrink: 0; }
+.ban-mini { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 10px; background: rgb(var(--realce)); }
+@media (max-width: 399px) { .ban-mini + .ban-mini { display: none; } }
+.ban-linha-meio { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 6px; }
+.ban-linha-nome { display: flex; flex-direction: column; min-width: 0; }
+.ban-linha-nome b { font-weight: 600; }
+.ban-linha-nome small { font-size: 12px; color: rgb(var(--suave)); }
+@media (min-width: 768px) {
+  .ban-linha-meio { flex-direction: row; align-items: center; gap: 16px; }
+  .ban-linha-nome { flex: 1.1 1 0%; }
+  .ban-linha-meio > .ban-chips { flex: 1.5 1 0%; }
+}
+.ban-linha > .ban-ic { color: rgb(var(--suave)); }
+.ban-mais { padding: 10px 16px; font-size: 12.5px; color: rgb(var(--suave)); }
+
+/* ---------- o palco: a página por baixo, o véu e a gaveta (vira folha no estreito) ---------- */
+.ban-palco { position: relative; display: grid; border-radius: 18px; overflow: hidden; container: palco / inline-size; }
+.ban-atras, .ban-veu, .ban-gaveta { grid-area: 1 / 1; }
+.ban-atras { padding: 2px; min-width: 0; }
+.ban-veu { z-index: 1; background: var(--veu); }
+.ban-gaveta {
+  z-index: 2; position: relative; display: flex; flex-direction: column; min-width: 0; width: 100%; align-self: end;
+  margin-top: 40px; border-radius: 20px 20px 0 0; background: rgb(var(--painel)); box-shadow: var(--sombra-2);
+  animation: ban-sobe-folha 340ms cubic-bezier(.2, .8, .2, 1) backwards;
+}
+.ban-alca { display: block; width: 44px; height: 5px; margin: 9px auto 0; border-radius: 999px; background: rgb(var(--borda-forte)); }
+@container palco (min-width: 1100px) {
+  .ban-gaveta--larga { justify-self: end; align-self: stretch; width: min(1000px, 84%); margin-top: 0; border-radius: 16px 0 0 16px; animation-name: ban-desliza; }
+  .ban-gaveta--larga > .ban-alca { display: none; }
+}
+@container palco (min-width: 768px) {
+  .ban-gaveta--estreita { justify-self: end; align-self: stretch; width: min(480px, 100%); margin-top: 0; border-radius: 16px 0 0 16px; animation-name: ban-desliza; }
+  .ban-gaveta--estreita > .ban-alca { display: none; }
+}
+@keyframes ban-sobe-folha { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ban-desliza { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.ban-g-cab { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 14px; border-bottom: 1px solid rgb(var(--borda)); }
+.ban-g-cab-texto { flex: 1 1 auto; min-width: 0; }
+.ban-g-titulo { font: 900 26px/1 'Big Shoulders Display', sans-serif; text-transform: uppercase; padding-top: 2px; }
+.ban-g-titulo:focus { outline: none; }
+.ban-g-titulo:focus-visible { outline: 2px solid rgb(var(--facho)); outline-offset: 3px; }
+.ban-g-desc { margin-top: 5px; font-size: 13px; color: rgb(var(--suave)); }
+.ban-g-corpo { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; min-width: 0; container: corpo / inline-size; }
+@media (max-width: 639px) { .ban-g-cab, .ban-g-corpo, .ban-g-pe { padding-left: 16px; padding-right: 16px; } }
+.ban-g-pe {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 20px;
+  border-top: 1px solid rgb(var(--borda)); background: rgb(var(--painel-2)); border-radius: 0 0 0 16px;
+}
+.ban-g-pe-texto { flex: 1 1 220px; min-width: 0; font-size: 12.5px; color: rgb(var(--suave)); }
+.ban-g-pe-botoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ban-secao { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ban-secao-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ban-secao-titulo { font: 800 17px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+
+/* ---------- a conferência: vídeo, pedidos e a leitura ---------- */
+.ban-conferir { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@container corpo (min-width: 760px) {
+  .ban-conferir { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  .ban-leu { grid-column: 1 / -1; }
+}
+.ban-tela {
+  position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden;
+  border-radius: 14px; border: 1px solid rgb(var(--borda-forte)); background: #B4BCC2;
+}
+.ban-tela > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.ban-rotulos { position: absolute; inset: 0; pointer-events: none; }
+.ban-rotulo {
+  position: absolute; left: 0; top: 0; padding: 2px 7px; border: 0; border-radius: 6px;
+  background: var(--c); color: var(--t); box-shadow: 0 1px 3px rgb(0 0 0 / .4);
+  font: 600 12px/1.3 'Hanken Grotesk', sans-serif; white-space: nowrap;
+}
+button.ban-rotulo { pointer-events: auto; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ban-relogio {
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 7px; border-radius: 6px;
+  background: rgb(17 16 14 / .82); color: #F3F1EA; font: 500 11px/1.3 'JetBrains Mono', monospace;
+}
+.ban-video-controle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ban-tempo { position: relative; flex: 1 1 150px; min-width: 0; padding-top: 12px; }
+.ban-tempo input[type='range'] { display: block; width: 100%; margin: 0; accent-color: rgb(var(--marca)); }
+.ban-marcas { position: absolute; top: 0; left: 8px; right: 8px; height: 10px; pointer-events: none; }
+.ban-marcas i { position: absolute; top: 0; width: 6px; height: 10px; margin-left: -3px; border-radius: 2px; background: var(--c); box-shadow: 0 0 0 1px rgb(var(--painel)); }
+.ban-hora { font: 600 13px/1.3 'JetBrains Mono', monospace; min-width: 8ch; }
+.ban-legenda-video { font-size: 12.5px; color: rgb(var(--suave)); }
+.ban-nota-pequena { padding: 8px 10px; border-radius: 10px; border: 1px dashed rgb(var(--borda-forte)); font-size: 12px; line-height: 1.45; color: rgb(var(--suave)); }
+.ban-sem-quadros {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 22px 16px; text-align: center;
+  aspect-ratio: 16 / 10; border-radius: 14px; border: 1.5px dashed rgb(var(--borda-forte)); background: rgb(var(--painel-2)); color: rgb(var(--suave));
+}
+.ban-sem-quadros b { color: rgb(var(--tinta)); font-weight: 600; }
+@container corpo (max-width: 420px) { .ban-sem-quadros { aspect-ratio: auto; } }
+@container corpo (max-width: 520px) {
+  .ban-relogio { display: none; }
+  .ban-tempo { order: -1; flex-basis: 100%; }
+}
+.ban-kds { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ban-pedidos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ban-pedido { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgb(var(--borda)); background: rgb(var(--painel)); }
+.ban-pedido--bate { border: 2px solid rgb(var(--ok)); background: rgb(var(--ok-leve)); }
+.ban-pedido--escolhido { border: 2px solid rgb(var(--marca)); }
+.ban-pedido--nao { border-style: dashed; border-color: rgb(var(--borda-forte)); background: transparent; }
+.ban-pedido-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ban-pedido-num { font: 800 17px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .03em; text-transform: uppercase; }
+.ban-pedido-hora { font: 500 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.ban-pedido-cab > .ban-chip { margin-left: auto; }
+.ban-itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ban-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ban-item-nome { font-weight: 600; }
+.ban-pedido--nao .ban-item-nome { font-weight: 500; color: rgb(var(--suave)); }
+.ban-item-de { font-size: 12px; color: rgb(var(--suave)); }
+.ban-porque { font-size: 12.5px; line-height: 1.4; color: rgb(var(--suave)); }
+.ban-pedido--bate .ban-porque { color: rgb(var(--tinta)); }
+.ban-pedido-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.ban-leu { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px dashed rgb(var(--borda-forte)); }
+.ban-leu-titulo { font: 800 21px/1.2 'Big Shoulders Display', sans-serif; letter-spacing: .02em; text-transform: uppercase; }
+.ban-passos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.ban-passos > li { max-width: 100%; min-width: 0; }
+.ban-passo {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; max-width: 100%; padding: 4px 11px 4px 4px;
+  border-radius: 999px; border: 2px solid transparent; background: var(--c); color: var(--t);
+  font: 600 13px/1.25 'Hanken Grotesk', sans-serif; text-align: left;
+}
+.ban-passo-n {
+  display: inline-grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--t); color: var(--c); font: 600 12px/1 'JetBrains Mono', monospace;
+}
+.ban-passo-hora { font: 500 11.5px/1.25 'JetBrains Mono', monospace; }
+.ban-passo-tag { padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; font-size: 11px; font-weight: 600; }
+.ban-passo--fixo { border: 2px dashed var(--t); }
+.ban-passo--fixo .ban-passo-n { background: var(--t); color: var(--c); }
+.ban-passo[aria-current='step'] { box-shadow: 0 0 0 2px rgb(var(--painel)), 0 0 0 4px rgb(var(--tinta)); }
+.ban-passo[aria-expanded='true'] { box-shadow: 0 0 0 2px rgb(var(--painel)), 0 0 0 4px rgb(var(--facho)); }
+.ban-corrigir { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px; border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel-2)); }
+.ban-corrigir-titulo { font-size: 13.5px; }
+.ban-corrigir-titulo b { font-weight: 700; }
+.ban-opcoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.ban-opcao {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 3px 12px 3px 6px;
+  border-radius: 999px; border: 2px solid transparent; background: var(--c); color: var(--t);
+  font: 600 13px/1.25 'Hanken Grotesk', sans-serif;
+}
+.ban-opcao-ponto { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--t); flex-shrink: 0; }
+.ban-opcao[aria-pressed='true'] .ban-opcao-ponto { background: var(--t); }
+.ban-opcao--nada { border: 2px dashed var(--t); }
+.ban-dica { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.ban-select-linha { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- Ingredientes ---------- */
+.ban-ings { list-style: none; margin: 0; padding: 0; overflow: hidden; container: ings / inline-size; }
+.ban-ings > li + li { border-top: 1px solid rgb(var(--borda)); }
+.ban-ing {
+  display: grid; width: 100%; align-items: center; gap: 6px 12px; padding: 12px 16px;
+  grid-template-columns: 34px minmax(0, 1fr) 18px;
+  grid-template-areas: 'amostra nome seta' 'amostra como seta' 'amostra ex seta' 'amostra estado seta';
+  border: 0; background: transparent; color: rgb(var(--tinta)); text-align: left;
+}
+.ban-ing:hover, .ban-ing:focus-visible { background: rgb(var(--painel-2)); }
+.ban-ing:focus-visible { outline-offset: -3px; }
+@container ings (min-width: 900px) {
+  .ban-ing {
+    grid-template-columns: 34px minmax(0, 1.25fr) minmax(0, .85fr) minmax(0, 1.3fr) minmax(0, 1.45fr) 18px;
+    grid-template-areas: 'amostra nome como ex estado seta';
+  }
+}
+.ban-ing-amostra { grid-area: amostra; align-self: start; width: 30px; height: 30px; border-radius: 9px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .18), 0 0 0 1px rgb(var(--borda-forte)); }
+.ban-ing-amostra--sem { background: repeating-linear-gradient(135deg, rgb(var(--realce)) 0 5px, rgb(var(--painel-2)) 5px 10px); }
+@container ings (min-width: 900px) { .ban-ing-amostra { align-self: center; } }
+.ban-ing-nome { grid-area: nome; display: flex; flex-direction: column; min-width: 0; }
+.ban-ing-nome b { font-weight: 600; }
+.ban-ing-nome small { font-size: 12px; color: rgb(var(--suave)); }
+.ban-ing-como { grid-area: como; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ban-ing-como small { font-size: 12px; color: rgb(var(--suave)); }
+.ban-ing-ex { grid-area: ex; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; }
+.ban-ing-ex small { font-size: 12px; color: rgb(var(--suave)); }
+.ban-ing-estado { grid-area: estado; min-width: 0; }
+.ban-ing-seta { grid-area: seta; color: rgb(var(--suave)); }
+.ban-etiqueta { display: inline-block; max-width: 100%; padding: 2px 8px; border-radius: 6px; background: var(--c); color: var(--t); font: 600 12px/1.3 'Hanken Grotesk', sans-serif; overflow-wrap: anywhere; }
+.ban-etiqueta--fixa { outline: 2px dashed var(--c); outline-offset: 2px; }
+.ban-barra { position: relative; display: block; height: 8px; border-radius: 999px; background: rgb(var(--realce)); overflow: hidden; }
+.ban-barra > i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--marca)); }
+.ban-barra--ok > i { background: rgb(var(--ok)); }
+.ban-alem { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.ban-alem-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ban-alem-item { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 12px; align-items: start; }
+.ban-alem-item > .ban-ing-amostra { grid-area: auto; }
+.ban-alem-texto { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ban-alem-texto b { font-weight: 600; }
+.ban-alem-texto small { font-size: 12.5px; color: rgb(var(--suave)); }
+.ban-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.ban-cor {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 8px 4px 7px;
+  border-radius: 12px; border: 1px solid rgb(var(--borda)); background: rgb(var(--painel)); color: rgb(var(--tinta));
+  font: 600 12.5px/1.25 'Hanken Grotesk', sans-serif; text-align: center;
+}
+.ban-cor:hover { border-color: rgb(var(--suave)); }
+.ban-cor[aria-checked='true'] { border: 2px solid rgb(var(--marca)); background: rgb(var(--painel-2)); padding: 7px 3px 6px; }
+.ban-cor-amostra { width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .2), 0 0 0 1px rgb(var(--borda-forte)); }
+.ban-cor[aria-checked='true'] .ban-cor-amostra { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .2), 0 0 0 2px rgb(var(--painel-2)), 0 0 0 4px rgb(var(--marca)); }
+.ban-cor small { font-size: 11px; font-weight: 500; color: rgb(var(--suave)); }
+.ban-amostra-video { position: relative; width: 100%; aspect-ratio: 16 / 7; overflow: hidden; border-radius: 12px; border: 1px solid rgb(var(--borda-forte)); background: #B4BCC2; }
+.ban-amostra-video > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ban-amostra-video .ban-rotulo { transform: translateY(-100%); margin-top: -3px; }
+.ban-fotos { display: flex; flex-wrap: wrap; gap: 8px; }
+.ban-foto { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 10px; border: 1.5px dashed rgb(var(--borda-forte)); color: rgb(var(--suave)); font-size: 11px; text-align: center; }
+
+/* ---------- Treino automático ---------- */
+.ban-auto { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+@media (max-width: 639px) { .ban-auto { padding: 14px; } }
+.ban-auto-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ban-auto-icone { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.ban-auto-titulo { font: 900 24px/1.1 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+.ban-auto-texto { max-width: 82ch; }
+.ban-auto .ban-ajuda { max-width: 90ch; }
+.ban-noite { font-size: 15px; line-height: 1.5; }
+.ban-noite b { font-weight: 700; }
+.ban-regra { max-width: 90ch; padding: 10px 12px; border-left: 3px solid rgb(var(--facho)); border-radius: 0 10px 10px 0; background: rgb(var(--painel-2)); font-size: 13.5px; }
+.ban-regra b { font-weight: 700; }
+.ban-pilha { display: flex; height: 14px; overflow: hidden; border-radius: 999px; background: rgb(var(--realce)); }
+.ban-pilha i { display: block; height: 100%; }
+.ban-legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; }
+.ban-legenda li { display: inline-flex; align-items: center; gap: 6px; }
+.ban-legenda i { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+.ban-cor-ok { background: rgb(var(--ok)); }
+.ban-cor-facho { background: rgb(var(--facho)); }
+.ban-cor-na { background: rgb(var(--graf-na)); box-shadow: inset 0 0 0 1px rgb(var(--borda-forte)); }
+.ban-cor-sem { background: repeating-linear-gradient(135deg, rgb(var(--borda-forte)) 0 4px, rgb(var(--realce)) 4px 8px); }
+.ban-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ban-confirma { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel-2)); }
+.ban-confirma ul { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+
+/* ---------- Notas e decisões ---------- */
+.ban-notas { display: flex; flex-direction: column; gap: 16px; }
+.ban-nota { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; container: nota / inline-size; }
+@media (max-width: 639px) { .ban-nota { padding: 16px 14px; } }
+.ban-nota h2 { font: 900 26px/1.05 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+.ban-nota h3 { font: 800 18px/1.2 'Big Shoulders Display', sans-serif; letter-spacing: .03em; text-transform: uppercase; margin-top: 6px; }
+.ban-nota p, .ban-nota li { max-width: 84ch; }
+.ban-nota ul, .ban-nota ol { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.ban-nota code { padding: 1px 5px; border-radius: 5px; background: rgb(var(--realce)); font: 500 12px/1.4 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
+.ban-nota b, .ban-nota strong { font-weight: 700; }
+.ban-numeros { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
+@container nota (min-width: 620px) { .ban-numeros { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container nota (min-width: 980px) { .ban-numeros { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ban-numero { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda)); }
+.ban-numero dt { font: 800 30px/1.1 'Big Shoulders Display', sans-serif; }
+.ban-numero dd { margin: 0; font-size: 13px; }
+.ban-fonte { display: block; margin-top: 4px; font-size: 12px; color: rgb(var(--suave)); }
+.ban-decisoes { list-style: none; display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 10px !important; padding: 0 !important; }
+@container nota (min-width: 900px) { .ban-decisoes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ban-decisao { display: flex; flex-direction: column; gap: 8px; max-width: none !important; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda)); }
+.ban-decisao-titulo { font-size: 14.5px; font-weight: 700; }
+.ban-decisao-id { margin-right: 6px; font: 600 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.ban-op { padding-left: 10px; border-left: 3px solid rgb(var(--borda-forte)); font-size: 13px; }
+.ban-op--rec { border-left-color: rgb(var(--ok)); }
+.ban-op-marca {
+  display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: rgb(var(--ok-leve)); color: rgb(var(--ok));
+  font: 600 11px/1.35 'JetBrains Mono', monospace; letter-spacing: .05em; text-transform: uppercase;
+}
+.ban-op-marca--outra { background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.ban-fases { list-style: none; display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 10px !important; padding: 0 !important; }
+@container nota (min-width: 760px) { .ban-fases { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ban-fase { display: flex; flex-direction: column; gap: 6px; max-width: none !important; padding: 12px 14px; border-radius: 14px; background: rgb(var(--painel-2)); }
+.ban-fase b { font-weight: 700; }
+.ban-origens { list-style: none; padding: 0 !important; gap: 0 !important; }
+.ban-origem { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 16px; max-width: none !important; padding: 10px 0; border-top: 1px solid rgb(var(--borda)); }
+.ban-origem--cab { display: none; font-size: 11.5px; letter-spacing: .02em; color: rgb(var(--suave)); border-top: 0; padding-bottom: 4px; }
+@container nota (min-width: 760px) {
+  .ban-origem { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, .9fr); }
+  .ban-origem--cab { display: grid; }
+}
+.ban-origem b { font-weight: 600; }
+.ban-origem span { font-size: 13px; color: rgb(var(--suave)); }
+.ban-origem-rot { font-style: normal; font-weight: 600; }
+@container nota (min-width: 760px) { .ban-origem-rot { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="ban-pagina">
+  <section class="ban-moldura" aria-labelledby="ban-h1">
+    <div class="ban-moldura-topo">
+      <span class="ban-selo">Protótipo</span>
+      <span class="ban-ajuda">Monitor Farol · console · proposta de 17/12/2026</span>
+    </div>
+    <h1 id="ban-h1" class="ban-h1">Bancada pintada</h1>
+    <p class="ban-moldura-texto">A conferência da bancada de montagem (canal 4) pelo lanche inteiro, com cada ingrediente na sua cor, os pedidos abertos no KDS ao lado e o treino automático. A bancada é desenhada: nenhuma imagem da loja. Os números são de exemplo, salvo os de 16/12: nas notas e no resumo do treino automático ligado. Versão 1 aprovada pelo dono em 17/12/2026, com as decisões BA-1 a BA-10.</p>
+    <div class="ban-controles" id="ban-controles"></div>
+    <p class="ban-explica" id="ban-explica" aria-live="polite"></p>
+  </section>
+  <main id="ban-cena" class="ban-console" tabindex="-1"></main>
+</div>
+
+<template id="ban-notas">
+  <div class="ban-notas">
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-achei">
+      <h2 id="ban-n-achei">O que achei</h2>
+      <ul>
+        <li>A bancada (canal 4) já é lida ao vivo. Cada lanche fica com os passos, na ordem, e o nome que o juiz deu a cada um (<code>treino_lanche</code>).</li>
+        <li>Para a conferência sobem só os recortes dos passos, reduzidos, com o contorno do que chegou na metade do pão (<code>treino_quadro</code>). A noite inteira fica no computador da loja: três noites, e a folga do disco tira a mais antiga quando sobram menos de 12 GB livres.</li>
+        <li>Hoje a conferência é passo a passo: um toque por passo, e são uns 170 lanches por noite. É o "cansa verificar" do dono.</li>
+        <li>O envio do material para conferir está pausado desde 28/11 (<code>FAROL_CONFERENCIA_POR_NOITE=0</code>). A leitura da bancada continua.</li>
+        <li>O Regem entrega a fila da cozinha desde 15/10: os pedidos abertos no KDS, com os itens, os adicionais e as retiradas, sem dado de cliente (<code>GET /integracao/producao</code>). A nuvem do Farol lê quando o computador da loja pede, guarda 15 s na memória e não grava. O computador da loja ainda não pede (A23.4, a fazer).</li>
+        <li>Os ingredientes não têm cor nem meta: as duas são novas.</li>
+        <li>A carne de 56 g vem empilhada do conservador de proteína: o colaborador põe duas de uma vez, depois levanta a de cima e põe uma fatia de queijo sobre cada (o dono, 17/12). Para a câmera de hoje, duas carnes chegam como uma, e o Numero 11 (4 carnes) parece o Numero 01 (2 carnes).</li>
+        <li>É o caso mais visível de um limite geral da leitura: ela olha 1 quadro por segundo e só grava um passo quando a camada nova fica parada em 2 quadros seguidos, uns 2 segundos. A camada coberta antes disso (a carne de baixo, o queijo debaixo da carne de cima) nunca vira passo, e só a de cima é lida. O computador da loja já recebe todos os quadros da câmera e usa 1 por segundo; cada um leva de 0,19 a 0,37 s de conta (noite de 16/12).</li>
+        <li>No vídeo pintado, o dono viu a maioria dos ingredientes certos; os erros são a sujeira no inox e o papel laminado lidos como ingrediente.</li>
+        <li>O exemplo da Kypo, de outra loja, serviu só para entender a ideia. Nenhuma imagem dele, nem da loja, está aqui.</li>
+        <li>A prova do vídeo pintado foi feita com 3 lanches de 16/12: o folhear dos recortes que já sobem, cada ingrediente pintado na sua cor e os pedidos abertos apagando conforme deixam de bater. Ficou só no computador do escritório (imagem da loja não sobe).</li>
+      </ul>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-numeros">
+      <h2 id="ban-n-numeros">Os números de 16/12</h2>
+      <p class="ban-ajuda">Medidos na noite de 16/12 da loja. Os outros números do protótipo são de exemplo.</p>
+      <dl class="ban-numeros">
+        <div class="ban-numero"><dt class="ban-mono">173</dt><dd>lanches que o Farol viu montar no canal 4 (167 fechados pelo embrulho). <span class="ban-fonte">Fonte: a leitura ao vivo da noite, no computador da loja.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">82 de 90</dt><dd>pedidos na cozinha com lanche, e 126 lanches pedidos, com os combos abertos em cada sanduíche (mais 2 "TRIO 14 Kids", que está sem ficha). <span class="ban-fonte">Fonte: a fila da cozinha do Regem da noite, a ficha que o Regem liga a cada item e os sanduíches escolhidos nas opções dos combos.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">86 de 90</dt><dd>com a saída ("saiu") marcada, ao segundo. O "pronto" do KDS: 0 de 90. <span class="ban-fonte">Fonte: Regem. O "pronto" vem da medida feita na conversa com o dono e não foi conferido de novo aqui.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">26 min</dt><dd>em média na cozinha, da entrada à saída (a mediana: 25,7 min). <span class="ban-fonte">Fonte: Regem, entrou e saiu de cada pedido.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">90%</dt><dd>dos lanches montados tinham 4 ou mais lanches diferentes abertos ao mesmo tempo. Só pela hora, o pedido diz o lanche em 1% a 2%. Os ingredientes é que separam. <span class="ban-fonte">Fonte: os 173 lanches contra os pedidos abertos na hora de cada um.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">181 × 126</dt><dd>a bancada conta a mais: 181 leituras com os passos guardados (a contagem ao vivo, na primeira linha, deu 173) para 126 lanches pedidos. <span class="ban-fonte">Fonte: as pastas de passos da noite, guardadas no computador da loja, e a linha dos pedidos.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">10% a 15%</dt><dd>das leituras o treino automático confirmaria sozinho (19 a 28 de 181), com a regra da BA-5. Sem a trava dos 40% da ficha seriam 17% a 22%, mas o Numero 08, o lanche mais cheio, ficaria com leituras de outros: 17 confirmados para 15 pedidos. Os 4 lanches do "Tô com visita em casa" (2 Numero 07 e 2 Numero 08), montados juntos às 00:05, ganhariam os nomes que o pedido pedia. <span class="ban-fonte">Fonte: prova no computador do escritório, os passos de cada leitura × a ficha de cada lanche aberto, com os adicionais pedidos. A faixa vem de contar ou não o primeiro quadro de cada metade e o item sem ficha.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">17% a 23%</dt><dd>batem 2 a 5 lanches abertos: você escolhe entre eles com 1 toque. <span class="ban-fonte">Fonte: a mesma prova.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">24 de 181</dt><dd>leituras com dois lanches da mesma família abertos e batendo, em que só a quantidade de carne decidiria (BA-10). A fatia de queijo conta melhor que a carne: nas 28 leituras que viram as duas, o queijo chegou mais vezes que a carne em 12, o mesmo tanto em 9 e menos em 7. <span class="ban-fonte">Fonte: a mesma prova, com a quantidade de cada ficha.</span></dd></div>
+        <div class="ban-numero"><dt class="ban-mono">21% a 33%</dt><dd>nenhum lanche aberto bate com o que o Farol viu: ele viu um ingrediente que nenhum deles tem (carne de 56 g em 7, ovo em 6, cheddar em 5). Ou o Farol errou o ingrediente, ou o lanche não estava no KDS; a sua correção é o que mais ensina. Outros 9% a 23% só viram o pão. <span class="ban-fonte">Fonte: a mesma prova.</span></dd></div>
+      </dl>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-decisoes">
+      <h2 id="ban-n-decisoes">Decisões, com a recomendada primeiro</h2>
+      <ul class="ban-decisoes">
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-1</span>A conferência vale pelo lanche inteiro</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Um toque ("Certo", ou Enter) confirma o lanche, o pão e todos os passos, que viram exemplos. "Corrigir" abre só o passo errado, no vídeo ou na fila.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Seguir passo a passo, como hoje: um toque por passo, e o cansaço continua.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-2</span>De onde vem o vídeo</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Folhear os recortes dos passos que já sobem, cada um com a caixa na cor do ingrediente. Nada novo sai da loja. Falta quando os recortes saem, 30 dias depois da conferência.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Subir um trecho curto da bancada de cada lanche. Parece mais um vídeo, mas sai mais imagem da loja e gasta a internet da loja; e falta quando a noite guardada sai pela folga do disco.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-3</span>A cor de cada ingrediente</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Nasce de uma paleta fixa de 12 cores, distintas e legíveis nos dois temas (a etiqueta tem contraste de 4,6:1 ou mais), na ordem do cadastro. Muda na gaveta do ingrediente, em Ingredientes. Pode repetir, com aviso.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>A loja escolhe qualquer cor. Corre o risco de duas cores parecidas ou de uma etiqueta ilegível.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-4</span>A meta</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>100 exemplos e reconhecer 9 em 10 nos últimos 50. Na meta, o Farol para de perguntar o ingrediente e confere 1 em 20. A meta muda por ingrediente.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Só o número de exemplos. Para cedo o ingrediente que ainda erra (no exemplo, o molho da casa: 100 exemplos e 41 de 50).</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-5</span>A regra do treino automático</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Confirma sozinho quando os ingredientes que o Farol viu cabem em UM só lanche aberto no KDS (a ficha que o Regem liga ao item, com os adicionais pedidos), ele viu ao menos 40% dos ingredientes dessa ficha e não teve dúvida em nenhum passo; o resto vem para você. O pedido que nunca saiu do KDS deixa de contar 60 min depois de entrar. A leitura sem nenhum ingrediente fica para você, como "não era um lanche?". 1 em 20 dos confirmados sozinhos vem para você conferir. Nasce desligado; o dono liga (BA-9). Na prova de 16/12: 10% a 15% sozinhos.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Sem a trava dos 40%: confirma 17% a 22%, mas o lanche mais cheio fica com leituras de outros (16/12: 17 Numero 08 confirmados para 15 pedidos).</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Confirmar também pela ficha, sem a fila do Regem. Confirma mais e erra mais.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-6</span>A pausa do material</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Continua até o treino automático ser ligado. Ligado, a loja volta a mandar, e "Para conferir" traz só as dúvidas. Até lá, a conferência pelo vídeo serve aos lanches que já estão na fila e às gravações de treino.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Voltar já a amostra de 20 por noite. Volta o cansaço.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-7</span>O pão</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Regra do dono: o pão segue pela ficha do lanche que bateu, não pela imagem. No vídeo, a caixa do pão é tracejada e diz "pela ficha".</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-8</span>Onde a fila da cozinha fica guardada (decidido aqui; não estava no pedido)</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>A nuvem do Farol lê a fila do Regem de 30 em 30 s, com a loja aberta, e guarda cada pedido com os itens, as retiradas, os adicionais e a hora em que entrou e saiu, sem dado de cliente, por 30 dias. O painel "Pedidos abertos no KDS" funciona já na B1, sem pacote novo na loja. Pede 1 migration e uma rotina na nuvem.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Só a loja guarda, junto do lanche. O painel aparece só depois da B3.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-9</span>Antes de confirmar sozinho (decidido pelo dono em 17/12)</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">decidida</span>Sem noites em sombra: ligado, o Farol já confirma sozinho na primeira noite. A base de ingredientes já é boa, com vários exemplos de cada um; a amostra de 1 em 20 e a trava dos 40% (BA-5) seguem valendo.</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>3 noites em sombra: o Farol propõe e você confirma cada proposta antes de ele confirmar sozinho. Volta o cansaço de conferir.</p>
+        </li>
+        <li class="ban-decisao">
+          <p class="ban-decisao-titulo"><span class="ban-decisao-id">BA-10</span>Lanches que só a quantidade de carne separa (do dono, 17/12)</p>
+          <p class="ban-op ban-op--rec"><span class="ban-op-marca">recomendada</span>Três famílias têm a mesma lista de ingredientes: Numero 10, 01 e 11 (1, 2 e 4 carnes de 56 g), Numero 14 e 09 (1 e 3 carnes de 56 g) e Numero 03 e 05 (carne de 120 g). Com um só da família aberto no KDS, o pedido decide. Com dois abertos, o Farol nunca confirma sozinho: vem para você com 1 toque, só com os da família, e o provável marcado pela contagem das fatias de queijo (uma sobre cada carne).</p>
+          <p class="ban-op"><span class="ban-op-marca ban-op-marca--outra">outra</span>Contar pela carne. Ela vem empilhada do conservador, duas de uma vez: em 16/12, nas leituras que viram carne de 56 g, ela chegou uma vez só em 32 de 58.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-fases">
+      <h2 id="ban-n-fases">Fases</h2>
+      <ul class="ban-fases">
+        <li class="ban-fase"><b>B0 · Ler mais quadros</b><span>A loja guarda os últimos segundos da área de montagem e olha 5 quadros por segundo dentro da janela de cada pão (a conta leve, a da cor): a camada que fica meio segundo à vista vira passo. O detector do pão e o juiz seguem em 1 por segundo. O passo só conta dentro do disco do pão, e o juiz ganha "não é ingrediente" com exemplos de inox, sujeira e papel laminado. Antes de mexer na loja, medir com um trecho gravado da câmera 4 (o agente já baixa trecho do gravador): quantas camadas aparecem, com o Numero 11 dando 4 carnes, e quanto custa no computador. Pacote novo na loja.</span></li>
+        <li class="ban-fase"><b>B1 · Console</b><span>A gaveta do lanche com o vídeo pintado (o folhear dos recortes), as cores da paleta, o painel do KDS e a conferência do lanche inteiro. Sem mudar a loja. Pede a fila guardada na nuvem (BA-8).</span></li>
+        <li class="ban-fase"><b>B2 · Ingredientes</b><span>A cor, a meta e o progresso de cada ingrediente. Colunas novas no ingrediente: 1 migration.</span></li>
+        <li class="ban-fase"><b>B3 · Treino automático</b><span>O computador da loja lê a fila da cozinha (A23.4) e aplica a regra, confirmando sozinho desde a primeira noite (BA-9); o resumo da noite no console. Pacote novo na loja.</span></li>
+        <li class="ban-fase"><b>B4 · Seguir o lanche</b><span>Com uma câmera de visão aberta sobre a bancada, como no exemplo que o dono trouxe, o Farol segue cada lanche do pão ao papel e vê a carne de cima sendo levantada para o queijo: é o que mostra a carne empilhada. Pede a câmera no lugar e uma noite gravada para medir. Um detector próprio, treinado com as fotos da bancada, entra aqui se o de hoje não seguir.</span></li>
+      </ul>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-origem">
+      <h2 id="ban-n-origem">De onde vem cada dado</h2>
+      <ul class="ban-origens">
+        <li class="ban-origem ban-origem--cab" aria-hidden="true"><span>na tela</span><span>onde está</span><span>hoje</span></li>
+        <li class="ban-origem"><b>Os lanches para conferir e os passos de cada um</b><span><code>treino_lanche</code>: a situação e a leitura, passo a passo</span><span><i class="ban-origem-rot">hoje: </i>existe</span></li>
+        <li class="ban-origem"><b>O vídeo pintado</b><span>o folhear dos recortes de <code>treino_quadro</code>, com o contorno de cada passo</span><span><i class="ban-origem-rot">hoje: </i>o dado existe; a tela é nova</span></li>
+        <li class="ban-origem"><b>Pedidos abertos no KDS às HH:MM</b><span>Regem, <code>GET /integracao/producao</code>, lido pela nuvem do Farol (15 s na memória)</span><span><i class="ban-origem-rot">hoje: </i>guardar com a hora é novo (BA-8)</span></li>
+        <li class="ban-origem"><b>A cor do ingrediente</b><span>coluna nova no ingrediente da base da loja</span><span><i class="ban-origem-rot">hoje: </i>novo (B2)</span></li>
+        <li class="ban-origem"><b>A meta</b><span>coluna nova no ingrediente da base da loja</span><span><i class="ban-origem-rot">hoje: </i>novo (B2)</span></li>
+        <li class="ban-origem"><b>Exemplos: N de M</b><span>N: os exemplos da bancada (<code>base_frame</code> com origem <code>bancada</code>); M: a meta</span><span><i class="ban-origem-rot">hoje: </i>N existe; M é novo</span></li>
+        <li class="ban-origem"><b>Reconhece N de 50</b><span><code>aprendizado()</code> sobre os lanches conferidos</span><span><i class="ban-origem-rot">hoje: </i>existe, sobre todos; "os últimos 50" é novo</span></li>
+        <li class="ban-origem"><b>O resumo da noite do treino automático</b><span>a regra rodando no computador da loja</span><span><i class="ban-origem-rot">hoje: </i>novo (B3)</span></li>
+        <li class="ban-origem"><b>Papel, caixa e pão</b><span>o lugar do lanche e o pão pela ficha</span><span><i class="ban-origem-rot">hoje: </i>existe; as cores fixas são novas</span></li>
+      </ul>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-diverge">
+      <h2 id="ban-n-diverge">Desenhado × tela de verdade</h2>
+      <ul>
+        <li>O vídeo aqui é um desenho que se move. Na tela de verdade, é o folhear dos recortes dos passos (o lugar do lanche, reduzido), cada um com a caixa na cor do ingrediente: sem o tampo inteiro, os potes e a luva.</li>
+        <li>A gaveta do lanche aqui vai até 1000 px de largura (a de hoje vai até 620 px), para o vídeo e os pedidos ficarem lado a lado.</li>
+        <li>Os pedidos, as cores e os números são de exemplo, salvo os de 16/12 acima.</li>
+        <li>O placar do topo de Treinamento e as abas Marcar ingredientes, Sugestões para as fichas e Gravações não mudam e não abrem aqui.</li>
+        <li>A pergunta antes de ligar o treino automático aparece dentro do cartão; no console, pode ser o diálogo de sempre.</li>
+      </ul>
+    </section>
+
+    <section class="ban-cartao ban-nota" aria-labelledby="ban-n-dono">
+      <h2 id="ban-n-dono">O que o dono decide</h2>
+      <ol>
+        <li>As decisões BA-1 a BA-10 (valem as recomendadas, se nada mudar; a BA-9 já está decidida).</li>
+        <li>Começar pela B1, no console, sem mudar a loja.</li>
+        <li>Ligar o treino automático (B3) quando quiser, sem sombra (BA-9). Na prova de 16/12, ele confirmaria sozinho 10% a 15%.</li>
+        <li>A câmera da visão aberta (B4): a do canal 4 em outro lugar ou uma câmera nova.</li>
+        <li>Medir a B0 com um trecho gravado da câmera 4, com a loja fechada, antes de qualquer pacote novo.</li>
+      </ol>
+    </section>
+  </div>
+</template>
+
+<script>
+(function () {
+  'use strict';
+
+  // ───────────────────────── utilidades ─────────────────────────
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const reduzido = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lista = (itens, e) => (itens.length <= 1 ? itens[0] || '' : itens.slice(0, -1).join(', ') + ' ' + (e || 'e') + ' ' + itens[itens.length - 1]);
+  const segundos = (h) => { const p = h.split(':').map(Number); return p[0] * 3600 + p[1] * 60 + (p[2] || 0); };
+  const relogio = (s) => {
+    s = Math.round(s);
+    const h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60, x = s % 60;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0');
+  };
+  const limite = (v, a, b) => Math.max(a, Math.min(b, v));
+  const suaviza = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  const ICONE = {
+    tocar: '<path d="M6 3.8v16.4a.8.8 0 0 0 1.2.7l13.4-8.2a.8.8 0 0 0 0-1.4L7.2 3.1A.8.8 0 0 0 6 3.8z"/>',
+    pausar: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+    esq: '<path d="m15 18-6-6 6-6"/>',
+    dir: '<path d="m9 18 6-6-6-6"/>',
+    fechar: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    certo: '<path d="M20 6 9 17l-5-5"/>',
+    lapis: '<path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+    seta: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    loja: '<path d="M3 9.5 4.6 4h14.8L21 9.5"/><path d="M4 9.5V20h16V9.5"/><path d="M9.5 20v-5.5h5V20"/>',
+    alerta: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    relogio: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    lista: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+    semImagem: '<path d="m2 2 20 20"/><path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"/><path d="M13.5 13.5 6 21"/><path d="m18 12 3 3"/><path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59"/><path d="M21 15V5a2 2 0 0 0-2-2H9"/>',
+    capelo: '<path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+    repetir: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    raio: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+  };
+  const ic = (n, extra) => '<svg class="ban-ic' + (extra ? ' ' + extra : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONE[n] + '</svg>';
+
+  // ───────────────────────── dados de exemplo ─────────────────────────
+  // A paleta fixa (BA-3): a etiqueta (nome sobre a cor) mede 4,6:1 ou mais com a tinta escolhida.
+  const PALETA = [
+    { id: 'vermelho', nome: 'Vermelho', c: '#D62D20', t: '#FFFFFF' },
+    { id: 'laranja', nome: 'Laranja', c: '#F47A1F', t: '#17150F' },
+    { id: 'ambar', nome: 'Âmbar', c: '#C98A00', t: '#17150F' },
+    { id: 'amarelo', nome: 'Amarelo', c: '#FFD43B', t: '#17150F' },
+    { id: 'lima', nome: 'Lima', c: '#9BCB2E', t: '#17150F' },
+    { id: 'verde', nome: 'Verde', c: '#1A7A34', t: '#FFFFFF' },
+    { id: 'turquesa', nome: 'Turquesa', c: '#14B8A6', t: '#17150F' },
+    { id: 'ciano', nome: 'Ciano', c: '#38BDF8', t: '#17150F' },
+    { id: 'azul', nome: 'Azul', c: '#2563EB', t: '#FFFFFF' },
+    { id: 'anil', nome: 'Anil', c: '#3A2C9E', t: '#FFFFFF' },
+    { id: 'violeta', nome: 'Violeta', c: '#9333EA', t: '#FFFFFF' },
+    { id: 'magenta', nome: 'Magenta', c: '#DB2777', t: '#FFFFFF' },
+  ];
+  const COR = Object.fromEntries(PALETA.map((p) => [p.id, p]));
+  // Fora da paleta, fixas: papel e caixa, o pão (pela ficha), o lanche fechado e o "não é ingrediente".
+  const FIXA = {
+    papel: { nome: 'grafite', c: '#4B5563', t: '#FFFFFF' },
+    pao: { nome: 'trigo', c: '#E8C27A', t: '#17150F' },
+    lanche: { nome: 'facho', c: '#F2B300', t: '#17150F' },
+    nada: { nome: 'cinza', c: '#6B7280', t: '#FFFFFF' },
+  };
+
+  const INGREDIENTES_DE_FABRICA = [
+    { id: 'carne', nome: 'Carne', cor: 'vermelho', ex: 118, meta: 100, rec: 47, de: 50, fotos: 3, produtos: 'Numero 01, Numero 05, Numero 08, Numero 10, Numero 13' },
+    { id: 'queijo', nome: 'Queijo cheddar', cor: 'amarelo', ex: 104, meta: 100, rec: 46, de: 50, fotos: 2, produtos: 'Numero 01, Numero 05, Numero 08, Numero 09, Numero 10, Numero 13' },
+    { id: 'bacon', nome: 'Bacon', cor: 'violeta', ex: 63, meta: 100, rec: 41, de: 50, fotos: 2, produtos: 'Numero 08, Numero 10, Numero 05 (adicional)' },
+    { id: 'ovo', nome: 'Ovo', cor: 'ciano', ex: 21, meta: 100, rec: 17, de: 21, fotos: 2, produtos: 'Numero 08, Numero 10 (adicional)' },
+    { id: 'alface', nome: 'Alface', cor: 'verde', ex: 47, meta: 120, rec: 39, de: 47, fotos: 1, produtos: 'Numero 09, Numero 13' },
+    { id: 'tomate', nome: 'Tomate', cor: 'magenta', ex: 39, meta: 100, rec: 30, de: 39, fotos: 0, produtos: 'Numero 13' },
+    { id: 'cebola', nome: 'Cebola', cor: 'anil', ex: 12, meta: 100, rec: 8, de: 12, fotos: 0, produtos: 'Numero 08' },
+    { id: 'molho', nome: 'Molho da casa', cor: 'laranja', ex: 100, meta: 100, rec: 41, de: 50, fotos: 1, produtos: 'Numero 01, Numero 05, Numero 08, Numero 09, Numero 10, Numero 13' },
+    { id: 'anel', nome: 'Anel de cebola', cor: 'lima', ex: 0, meta: 100, rec: 0, de: 0, fotos: 0, produtos: 'Numero 05' },
+    { id: 'frango', nome: 'Frango empanado', cor: 'ambar', ex: 0, meta: 100, rec: 0, de: 0, fotos: 1, produtos: 'Numero 09' },
+    { id: 'sal', nome: 'Sal e pimenta', cor: null, visivel: false, ex: 0, meta: 100, rec: 0, de: 0, fotos: 0, produtos: 'Numero 08, Numero 10' },
+  ];
+
+  const FICHAS = {
+    'Numero 01': { pao: 'pão de hambúrguer', ing: ['carne', 'queijo', 'molho'] },
+    'Numero 05': { pao: 'pão de hambúrguer', ing: ['carne', 'queijo', 'anel', 'molho'] },
+    'Numero 08': { pao: 'pão brioche', ing: ['carne', 'queijo', 'bacon', 'ovo', 'cebola', 'molho', 'sal'] },
+    'Numero 09': { pao: 'pão de hambúrguer', ing: ['frango', 'queijo', 'alface', 'molho'] },
+    'Numero 10': { pao: 'pão brioche', ing: ['carne', 'queijo', 'bacon', 'molho', 'sal'] },
+    'Numero 13': { pao: 'pão de hambúrguer', ing: ['carne', 'queijo', 'alface', 'tomate', 'molho'] },
+  };
+  const item = (nome, lanche, sem, com) => ({ nome, lanche: lanche || nome, sem: sem || [], com: com || [] });
+  const FILAS = {
+    f2114: [
+      { n: 48, entrou: '21:09', itens: [item('Numero 08', null, ['cebola'])] },
+      { n: 49, entrou: '21:10', itens: [item('TRIO 13', 'Numero 13'), item('Numero 01')] },
+      { n: 50, entrou: '21:11', itens: [item('Numero 10')] },
+      { n: 51, entrou: '21:12', itens: [item('Numero 09', null, ['alface'])] },
+      { n: 52, entrou: '21:13', itens: [item('Numero 05', null, [], ['bacon'])] },
+    ],
+    f2117: [
+      { n: 49, entrou: '21:10', itens: [item('TRIO 13', 'Numero 13'), item('Numero 01')] },
+      { n: 50, entrou: '21:11', itens: [item('Numero 10')] },
+      { n: 51, entrou: '21:12', itens: [item('Numero 09', null, ['alface'])] },
+      { n: 52, entrou: '21:13', itens: [item('Numero 05', null, [], ['bacon'])] },
+      { n: 53, entrou: '21:16', itens: [item('Numero 08', null, ['cebola'])] },
+    ],
+    f2122: [
+      { n: 53, entrou: '21:16', itens: [item('Numero 08', null, ['cebola'])] },
+      { n: 54, entrou: '21:18', itens: [item('Numero 10', null, [], ['ovo'])] },
+      { n: 55, entrou: '21:19', itens: [item('TRIO 13', 'Numero 13')] },
+      { n: 56, entrou: '21:20', itens: [item('Numero 01')] },
+      { n: 57, entrou: '21:21', itens: [item('Numero 09')] },
+    ],
+    f2131: [
+      { n: 58, entrou: '21:25', itens: [item('Numero 08', null, ['cebola'])] },
+      { n: 59, entrou: '21:26', itens: [item('Numero 13')] },
+      { n: 60, entrou: '21:27', itens: [item('Numero 05')] },
+      { n: 61, entrou: '21:29', itens: [item('Numero 01'), item('TRIO 13', 'Numero 13')] },
+    ],
+  };
+  const P = (ing, h, certeza) => ({ ing, h, certeza: certeza || 'alta' });
+  const LANCHES = {
+    l2114: { hora: '21:14', pao: '21:14:26', fechou: '21:16:02', pos: 3, de: 41, fila: 'f2114', foco: 3,
+      passos: [P('carne', '21:14:41'), P('queijo', '21:14:58'), P('bacon', '21:15:12'), P('ovo', '21:15:27'), P('molho', '21:15:44')] },
+    l2122: { hora: '21:22', pao: '21:22:10', fechou: '21:23:49', pos: 4, de: 41, fila: 'f2122', foco: 3,
+      passos: [P('carne', '21:22:24'), P('queijo', '21:22:41'), P('bacon', '21:22:57'), P('ovo', '21:23:12'), P('molho', '21:23:30')] },
+    l2131: { hora: '21:31', pao: '21:31:05', fechou: '21:32:58', pos: 5, de: 41, fila: 'f2131', foco: 4,
+      passos: [P('carne', '21:31:19'), P('queijo', '21:31:36'), P('bacon', '21:31:52'), P('ovo', '21:32:08'), P('cebola', '21:32:21', 'baixa'), P('molho', '21:32:39')] },
+    l2147: { hora: '21:47', pao: '21:47:12', fechou: '21:48:40', pos: 6, de: 41, fila: null, palpite: 'Numero 08', foco: 3,
+      passos: [P('carne', '21:47:25'), P('queijo', '21:47:43'), P('bacon', '21:47:58'), P('ovo', '21:48:12'), P('molho', '21:48:27')] },
+    l2117: { hora: '21:17', pao: '21:17:09', fechou: '21:18:31', pos: 3, de: 40, fila: 'f2117', foco: 2,
+      passos: [P('carne', '21:17:22'), P('queijo', '21:17:40'), P('molho', '21:18:05')] },
+  };
+  const LANCHE_DA_SITUACAO = { bate: 'l2114', corrigir: 'l2114', dois: 'l2122', nenhum: 'l2131', semfila: 'l2147', apagados: 'l2114', carregando: 'l2114', guardado: 'l2117' };
+
+  const PARTES = [
+    { id: 'conferir', nome: 'Conferir pelo vídeo', situacoes: [
+      ['bate', 'Um pedido bate'], ['corrigir', 'Corrigindo um passo'], ['dois', 'Dois pedidos batem'], ['nenhum', 'Nenhum pedido bate'],
+      ['semfila', 'Sem a fila do Regem'], ['apagados', 'Os quadros saíram'], ['carregando', 'Carregando'], ['guardado', 'Depois do toque'], ['fechada', 'Gaveta fechada'],
+    ] },
+    { id: 'ingredientes', nome: 'Ingredientes · cores e metas', situacoes: [
+      ['lista', 'A lista'], ['gaveta', 'Mudar a cor e a meta'], ['carregando', 'Carregando'], ['erro', 'Não carregou'], ['vazio', 'Nenhum ingrediente'],
+    ] },
+    { id: 'auto', nome: 'Treino automático', situacoes: [
+      ['desligado', 'Desligado (de fábrica)'], ['confirmar', 'Ligar: a pergunta'], ['esperando', 'Ligado, antes da 1ª noite'], ['ligado', 'O resumo da noite'],
+      ['semfila', 'A fila do Regem não chegou'], ['pacote', 'Loja sem o pacote novo'],
+    ] },
+    { id: 'notas', nome: 'Notas e decisões', situacoes: [] },
+  ];
+  const EXPLICA = {
+    conferir: {
+      bate: 'A gaveta do lanche das 21:14. O vídeo pintado mostra cada ingrediente na sua cor; ao lado, os pedidos abertos no KDS; embaixo, o que o Farol leu. Um pedido bate: um toque confirma o lanche inteiro.',
+      corrigir: 'Corrigindo: o passo 4 está aberto. Escolha o nome certo; os pedidos que batem se refazem na hora.',
+      dois: 'Dois pedidos batem com o que o Farol viu. Ele não escolhe: pede para você escolher entre os dois.',
+      nenhum: 'Nenhum pedido aberto bate: o Farol viu cebola, com pouca certeza, e o pedido mais perto é sem cebola. Ele não escolhe: você escolhe na lista ou corrige o passo.',
+      semfila: 'A fila do Regem não chegou para este horário. O painel diz por quê, e a conferência continua pela ficha, como hoje.',
+      apagados: 'Os quadros deste lanche já saíram. Fica a fila dos passos, e a conferência continua.',
+      carregando: 'A gaveta abrindo: o vídeo, os pedidos e a leitura ainda carregam.',
+      guardado: 'Depois do toque: o lanche das 21:14 foi guardado inteiro, e o próximo já abriu.',
+      fechada: 'A lista de Treinamento › Lanches, com a gaveta fechada. Toque num lanche para abrir.',
+    },
+    ingredientes: {
+      lista: 'A aba Ingredientes, evoluída: a cor de cada um, como aparece no vídeo, os exemplos contra a meta e o estado. Toque num ingrediente para mudar a cor e a meta.',
+      gaveta: 'A gaveta do ingrediente, com a cor e a meta em cima das partes de hoje. Grava na hora, como as fotos.',
+      carregando: 'A lista dos ingredientes carregando.',
+      erro: 'A lista dos ingredientes não veio. A conferência dos lanches continua.',
+      vazio: 'Nenhum lanche desta bancada foi conferido ainda: não há ingrediente para mostrar.',
+    },
+    auto: {
+      desligado: 'O cartão no topo de Treinamento › Lanches, como nasce: desligado. Só o dono liga.',
+      confirmar: 'Ao tocar em Ligar, o cartão diz o que muda antes de ligar.',
+      esperando: 'Ligado, antes da primeira noite: nada muda até a loja fechar.',
+      ligado: 'Ligado: o resumo da noite com os números da prova de 16/12, e embaixo "Para conferir" só com as dúvidas.',
+      semfila: 'A fila do Regem não chegou na noite: o Farol não confirmou nada sozinho, e veio a amostra de sempre.',
+      pacote: 'O computador da loja ainda está no pacote de antes: Ligar fica desligado, com o motivo.',
+    },
+    notas: { '': 'O que achei, os números de 16/12 com a prova do treino automático, as decisões com a recomendada primeiro, as fases e de onde vem cada dado.' },
+  };
+
+  // ───────────────────────── estado ─────────────────────────
+  const estado = {
+    parte: 'conferir',
+    sit: { conferir: 'bate', ingredientes: 'lista', auto: 'desligado', notas: '' },
+    tema: 'aparelho',
+    lanche: 'l2114', leituras: [], corrigindo: false, passoAberto: null, escolhido: null, aviso: null, falaGaveta: '',
+    t: 0, tocando: false, autoplay: false,
+    ings: clone(INGREDIENTES_DE_FABRICA), filtro: 'todos', editando: null, gravado: '', avisoLista: null,
+    voltarPara: null,
+  };
+  const ing = (id) => estado.ings.find((i) => i.id === id);
+  const nomeMin = (id) => (ing(id) ? ing(id).nome.toLowerCase() : id);
+  const corDe = (id) => {
+    if (id === 'nada') return FIXA.nada;
+    const i = ing(id);
+    return i && i.cor ? COR[i.cor] : FIXA.nada;
+  };
+  const estiloCor = (c) => '--c:' + c.c + ';--t:' + c.t;
+
+  // ───────────────────────── a regra do que bate ─────────────────────────
+  function esperado(it) {
+    const ficha = FICHAS[it.lanche] ? FICHAS[it.lanche].ing : [];
+    const s = new Set(ficha.filter((i) => it.sem.indexOf(i) < 0));
+    it.com.forEach((i) => s.add(i));
+    return Array.from(s).filter((i) => ing(i) && ing(i).visivel !== false);
+  }
+  function compara(vistos, it) {
+    const esp = esperado(it);
+    const sobra = vistos.filter((v) => esp.indexOf(v) < 0);
+    const falta = esp.filter((e) => vistos.indexOf(e) < 0);
+    return { item: it, esp, sobra, falta, bate: sobra.length === 0 && falta.length === 0, dif: sobra.length + falta.length };
+  }
+  function avaliaPedido(vistos, pedido) {
+    const r = pedido.itens.map((it) => compara(vistos, it));
+    const bate = r.find((x) => x.bate) || null;
+    const perto = r.slice().sort((a, b) => a.dif - b.dif)[0];
+    return { pedido, r, bate, perto };
+  }
+  function vistosAgora() {
+    const v = [];
+    estado.leituras.forEach((p) => { if (p.ing !== 'nada' && v.indexOf(p.ing) < 0) v.push(p.ing); });
+    return v;
+  }
+  function resultado() {
+    const l = LANCHES[estado.lanche];
+    const vis = vistosAgora();
+    if (!l.fila) return { semFila: true, vis, palpite: l.palpite };
+    const av = FILAS[l.fila].map((p) => avaliaPedido(vis, p));
+    const batem = av.filter((a) => a.bate);
+    let escolha = null, manual = false;
+    if (estado.escolhido != null) { escolha = av.find((a) => a.pedido.n === estado.escolhido) || null; manual = true; }
+    else if (batem.length === 1) escolha = batem[0];
+    return { semFila: false, vis, av, batem, escolha, manual };
+  }
+  function produtoDe(a) {
+    const x = a.bate || a.perto;
+    return { nome: x.item.lanche, item: x.item };
+  }
+  function porqueNao(a) {
+    return a.r.map((x) => {
+      const partes = [];
+      const pedeSem = x.sobra.filter((s) => x.item.sem.indexOf(s) >= 0);
+      const naoLeva = x.sobra.filter((s) => x.item.sem.indexOf(s) < 0);
+      if (pedeSem.length) partes.push('pede sem ' + lista(pedeSem.map(nomeMin)) + ', e o Farol viu ' + lista(pedeSem.map(nomeMin)));
+      if (naoLeva.length) partes.push('não leva ' + lista(naoLeva.map(nomeMin), 'nem'));
+      if (x.falta.length) partes.push('leva ' + lista(x.falta.map(nomeMin)) + ', que não ' + (x.falta.length > 1 ? 'apareceram' : 'apareceu'));
+      return x.item.nome + ' ' + partes.join('; ');
+    }).join(' · ');
+  }
+  function distintivo(r, a) {
+    const outros = [];
+    r.av.forEach((x) => { if (x !== a) x.r.forEach((y) => y.esp.forEach((e) => outros.push(e))); });
+    const unicos = r.vis.filter((v) => outros.indexOf(v) < 0);
+    return unicos.length ? 'só este pedido tem ' + lista(unicos.map(nomeMin)) : 'nenhum outro pedido aberto bate';
+  }
+  function textoDoProduto(a) {
+    const p = produtoDe(a);
+    return p.nome + (p.item.nome !== p.nome ? ' do ' + p.item.nome : '') + ' (pedido ' + a.pedido.n + ')';
+  }
+
+  // ───────────────────────── o desenho da bancada ─────────────────────────
+  const BASE = { x: 250, y: 280 };
+  const TAMPA = { x: 372, y: 276 };
+  const CUBA = { carne: 0, queijo: 1, bacon: 2, ovo: 3, alface: 4, tomate: 5, cebola: 6, molho: 7, anel: 6, frango: 0 };
+  const cubaX = (i) => 47 + 78 * i;
+  const FORMA = {
+    carne: '<ellipse rx="31" ry="29" fill="#4F2A19"/><ellipse rx="28" ry="26" fill="#6E3D27"/><path d="M-18 -9h36M-21 1h42M-17 11h34" stroke="#432212" stroke-width="3.5" stroke-linecap="round"/>',
+    queijo: '<g transform="rotate(10)"><rect x="-29" y="-29" width="58" height="58" rx="4" fill="#F0A21A"/><rect x="-29" y="-29" width="58" height="58" rx="4" fill="none" stroke="#D98C0C" stroke-width="2"/></g>',
+    bacon: '<g fill="none" stroke-linecap="round"><path d="M-34 -10q8.5-7 17 0t17 0 17 0 17 0" stroke="#8E3522" stroke-width="10"/><path d="M-34 -10q8.5-7 17 0t17 0 17 0 17 0" stroke="#E9AE98" stroke-width="2.5"/><path d="M-34 10q8.5-7 17 0t17 0 17 0 17 0" stroke="#8E3522" stroke-width="10"/><path d="M-34 10q8.5-7 17 0t17 0 17 0 17 0" stroke="#E9AE98" stroke-width="2.5"/></g>',
+    ovo: '<path d="M-30 4C-34-17-8-28 7-25 29-21 33 0 25 13 17 26-21 26-30 4Z" fill="#FBF7EE" stroke="#DCCFB4" stroke-width="1.5"/><circle cx="2" cy="0" r="10.5" fill="#F4AE16"/><circle cx="-1.5" cy="-3" r="3.2" fill="#FFD76A"/>',
+    alface: '<path d="M-32 2q8-24 30-20 24 3 32 20-10 18-32 17-24-1-30-17Z" fill="#5EA83A"/><path d="M-24 3q22-9 46 0" fill="none" stroke="#9AD677" stroke-width="2.5" stroke-linecap="round"/>',
+    tomate: '<circle r="24" fill="#C9302A"/><circle r="19.5" fill="#E8604B"/><g fill="#F6D3A1"><ellipse cx="-8" cy="-6" rx="2.6" ry="4.4" transform="rotate(30 -8 -6)"/><ellipse cx="8" cy="-6" rx="2.6" ry="4.4" transform="rotate(-30 8 -6)"/><ellipse cx="0" cy="9" rx="4.4" ry="2.6"/></g>',
+    cebola: '<g fill="none" stroke-width="4"><circle r="23" stroke="#B988BC"/><circle r="16" stroke="#E2CBE3"/><circle r="9" stroke="#B988BC"/></g>',
+    molho: '<rect x="-11" y="-28" width="22" height="44" rx="8" fill="#F0DFB3" stroke="#C9AE6E" stroke-width="2"/><rect x="-6" y="-37" width="12" height="10" rx="3" fill="#C2362C"/><path d="M0 -37v-8" stroke="#C2362C" stroke-width="3.5" stroke-linecap="round"/>',
+    anel: '<circle r="22" fill="none" stroke="#D9A24C" stroke-width="9"/><circle r="22" fill="none" stroke="#F0C77A" stroke-width="3"/>',
+    frango: '<path d="M-30 -2q2-20 26-22 28-1 34 18 3 18-24 22-34 2-36-18Z" fill="#C98A3A"/><g fill="#E1A85A"><circle cx="-12" cy="-6" r="3"/><circle cx="6" cy="-12" r="2.6"/><circle cx="14" cy="4" r="3.2"/><circle cx="-4" cy="8" r="2.4"/></g>',
+  };
+  const CAMADA = {
+    carne: '<circle r="50" fill="#4F2A19"/><circle r="46" fill="#6E3D27"/><path d="M-30 -14h60M-35 0h70M-29 14h58" stroke="#432212" stroke-width="5" stroke-linecap="round"/>',
+    queijo: '<g transform="rotate(14)"><rect x="-44" y="-44" width="88" height="88" rx="6" fill="#F0A21A"/></g><path d="M30 36q8 12 0 18q-6-4-4-14Z" fill="#F0A21A"/>',
+    bacon: '<g fill="none" stroke-linecap="round"><path d="M-46 -14q11.5-9 23 0t23 0 23 0 23 0" stroke="#8E3522" stroke-width="13"/><path d="M-46 -14q11.5-9 23 0t23 0 23 0 23 0" stroke="#E9AE98" stroke-width="3"/><path d="M-46 14q11.5-9 23 0t23 0 23 0 23 0" stroke="#8E3522" stroke-width="13"/><path d="M-46 14q11.5-9 23 0t23 0 23 0 23 0" stroke="#E9AE98" stroke-width="3"/></g>',
+    ovo: '<g transform="scale(1.3)">' + '<path d="M-30 4C-34-17-8-28 7-25 29-21 33 0 25 13 17 26-21 26-30 4Z" fill="#FBF7EE" stroke="#DCCFB4" stroke-width="1.5"/><circle cx="2" cy="0" r="10.5" fill="#F4AE16"/><circle cx="-1.5" cy="-3" r="3.2" fill="#FFD76A"/>' + '</g>',
+    cebola: '<g fill="none" stroke-width="4"><circle cx="-16" cy="-12" r="15" stroke="#B988BC"/><circle cx="-16" cy="-12" r="8" stroke="#E2CBE3"/><circle cx="16" cy="10" r="14" stroke="#B988BC"/><circle cx="16" cy="10" r="7" stroke="#E2CBE3"/></g>',
+    molho: '<g fill="none" stroke="#E0B252" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M-38 -18l12.7 11 12.7-11 12.7 11 12.7-11 12.7 11 12.7-11"/><path d="M-38 6l12.7 11 12.7-11 12.7 11 12.7-11 12.7 11 12.7-11"/></g>',
+    alface: '<g transform="scale(1.5)"><path d="M-32 2q8-24 30-20 24 3 32 20-10 18-32 17-24-1-30-17Z" fill="#5EA83A"/></g>',
+    tomate: '<g transform="translate(-18 0)"><circle r="22" fill="#C9302A"/><circle r="18" fill="#E8604B"/></g><g transform="translate(20 4)"><circle r="22" fill="#C9302A"/><circle r="18" fill="#E8604B"/></g>',
+    anel: '<g transform="scale(1.6)"><circle r="22" fill="none" stroke="#D9A24C" stroke-width="9"/></g>',
+    frango: '<g transform="scale(1.4)"><path d="M-30 -2q2-20 26-22 28-1 34 18 3 18-24 22-34 2-36-18Z" fill="#C98A3A"/></g>',
+  };
+  const MEIA = { carne: [31, 29], queijo: [36, 36], bacon: [36, 17], ovo: [32, 26], alface: [33, 20], tomate: [24, 24], cebola: [25, 25], molho: [13, 31], anel: [27, 27], frango: [33, 22] };
+  const CENTRO = { molho: [0, -14] };
+  const MEIA_CAMADA = { carne: [52, 52], queijo: [54, 54], bacon: [50, 26], ovo: [42, 34], alface: [50, 32], tomate: [44, 26], cebola: [36, 32], molho: [44, 28], anel: [44, 44], frango: [46, 32] };
+  const PAO_MIOLO = '<circle r="60" fill="#D3924B"/><circle r="53" fill="#F2D29A"/><g fill="#E6BE7D"><circle cx="-18" cy="-12" r="2.2"/><circle cx="10" cy="-20" r="1.8"/><circle cx="22" cy="6" r="2"/><circle cx="-6" cy="18" r="1.8"/><circle cx="-26" cy="12" r="1.6"/><circle cx="4" cy="2" r="1.5"/></g>';
+  const PAO_COPA = '<circle r="61" fill="#B8722C"/><circle r="56" fill="url(#ban-g-copa)"/><g fill="#FFF1D2"><ellipse cx="-20" cy="-18" rx="3.4" ry="1.8" transform="rotate(-30 -20 -18)"/><ellipse cx="6" cy="-26" rx="3.4" ry="1.8" transform="rotate(10 6 -26)"/><ellipse cx="24" cy="-10" rx="3.4" ry="1.8" transform="rotate(40 24 -10)"/><ellipse cx="-30" cy="4" rx="3.4" ry="1.8" transform="rotate(-60 -30 4)"/><ellipse cx="-6" cy="-6" rx="3.4" ry="1.8" transform="rotate(20 -6 -6)"/><ellipse cx="16" cy="14" rx="3.4" ry="1.8" transform="rotate(-20 16 14)"/><ellipse cx="-14" cy="24" rx="3.4" ry="1.8" transform="rotate(50 -14 24)"/><ellipse cx="32" cy="18" rx="3.4" ry="1.8" transform="rotate(70 32 18)"/></g>';
+  const LUVA = '<g fill="#2F3D57"><ellipse cx="0" cy="10" rx="17" ry="14"/><rect x="-16" y="-12" width="7" height="18" rx="3.5"/><rect x="-8" y="-17" width="7" height="22" rx="3.5"/><rect x="0" y="-16" width="7" height="21" rx="3.5"/><rect x="8" y="-11" width="7" height="17" rx="3.5"/><rect x="-27" y="4" width="15" height="8" rx="4" transform="rotate(-35 -20 8)"/><rect x="-12" y="20" width="24" height="12" rx="3" fill="#25314A"/></g>';
+
+  function svgCubas() {
+    const conteudo = ['carne', 'queijo', 'bacon', 'ovo', 'alface', 'tomate', 'cebola', 'molho'];
+    return conteudo.map((id, i) => {
+      const x = 12 + 78 * i, cx = x + 35;
+      const dentro = id === 'molho'
+        ? '<g transform="translate(' + (cx - 12) + ' 60) scale(.62)">' + FORMA.molho + '</g><g transform="translate(' + (cx + 12) + ' 60) scale(.62)">' + FORMA.molho + '</g>'
+        : '<g transform="translate(' + (cx - 8) + ' 50) scale(.52)">' + FORMA[id] + '</g><g transform="translate(' + (cx + 8) + ' 58) scale(.52)">' + FORMA[id] + '</g>';
+      return '<rect x="' + x + '" y="20" width="70" height="64" rx="9" fill="#97A0A8"/><rect x="' + (x + 4) + '" y="24" width="62" height="56" rx="7" fill="#7D868E"/>' + dentro;
+    }).join('');
+  }
+  function caixaSvg(id, cor, tracejada) {
+    return '<g id="ban-cx-' + id + '" opacity="0"><rect class="ban-cx-halo" rx="8" fill="none" stroke="#0E0E0E" stroke-opacity=".55" stroke-width="7"/>' +
+      '<rect class="ban-cx-cor" rx="8" fill="none" stroke="' + cor + '" stroke-width="3.5"' + (tracejada ? ' stroke-dasharray="10 6"' : '') + '/></g>';
+  }
+  function svgDaBancada(l, leituras) {
+    let s = '<svg viewBox="0 0 640 400" role="img" aria-labelledby="ban-svg-t" aria-describedby="ban-svg-d" focusable="false">' +
+      '<title id="ban-svg-t">A bancada de montagem desenhada, vista de cima</title>' +
+      '<desc id="ban-svg-d">O tampo de inox, os potes dos ingredientes no fundo, o papel com as duas metades do pão e a pilha de caixas. Cada ingrediente que chega ao pão leva uma caixa da cor dele.</desc>' +
+      '<defs><linearGradient id="ban-g-inox" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C9CFD4"/><stop offset=".55" stop-color="#B2BAC1"/><stop offset="1" stop-color="#C1C8CE"/></linearGradient>' +
+      '<pattern id="ban-p-escovado" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 1.5h6M0 4.5h6" stroke="#FFFFFF" stroke-opacity=".12" stroke-width="1"/></pattern>' +
+      '<radialGradient id="ban-g-copa" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#E9AE62"/><stop offset="1" stop-color="#C47F33"/></radialGradient></defs>' +
+      '<rect width="640" height="400" fill="url(#ban-g-inox)"/><rect width="640" height="400" fill="url(#ban-p-escovado)"/><rect width="640" height="12" fill="#8F989F"/>' +
+      svgCubas() +
+      '<g transform="rotate(-2 320 280)"><rect x="174" y="192" width="300" height="190" rx="2" fill="#0B0B0B" opacity=".10"/><rect x="170" y="186" width="300" height="190" rx="2" fill="#F5F0E4"/></g>' +
+      '<g><rect x="492" y="214" width="126" height="152" rx="6" fill="#A97B47"/><rect x="497" y="219" width="116" height="142" rx="4" fill="#C99C66"/><path d="M497 254h116M497 292h116M497 328h116" stroke="#A97B47" stroke-width="2"/></g>' +
+      '<g transform="translate(' + BASE.x + ' ' + BASE.y + ')">' + PAO_MIOLO + '</g>' +
+      '<g transform="translate(' + BASE.x + ' ' + BASE.y + ')">' + l.passos.map((p, k) => '<g id="ban-cm-' + k + '" opacity="0">' + CAMADA[p.ing] + '</g>').join('') + '</g>' +
+      '<g id="ban-tampa" transform="translate(' + TAMPA.x + ' ' + TAMPA.y + ')"><g id="ban-tampa-miolo">' + PAO_MIOLO + '</g><g id="ban-tampa-copa" visibility="hidden">' + PAO_COPA + '</g></g>' +
+      '<g id="ban-luva" visibility="hidden">' + LUVA + '</g>' +
+      l.passos.map((p, k) => '<g id="ban-it-' + k + '" visibility="hidden">' + FORMA[p.ing] + '</g>').join('') +
+      caixaSvg('papel', FIXA.papel.c, true) + caixaSvg('pao', FIXA.pao.c, true) +
+      leituras.map((p, k) => caixaSvg(String(k), corDe(p.ing).c, p.ing === 'nada')).join('') +
+      caixaSvg('fim', FIXA.lanche.c, true) +
+      '</svg>';
+    return s;
+  }
+
+  // A linha do tempo do lanche: o começo (o pão), um passo a cada 2 s e o fechamento.
+  function linhaDoTempo(l) {
+    const INTRO = 1.2, PASSO = 2.0, FECHA = 1.4, FIM = 1.0;
+    const passos = l.passos.map((p, k) => {
+      const cuba = CUBA[p.ing];
+      return Object.assign({}, p, { k, ini: INTRO + PASSO * k, chega: INTRO + PASSO * k + 1.3, origem: [cubaX(cuba), 56] });
+    });
+    const fechaIni = INTRO + PASSO * l.passos.length;
+    const fechaFim = fechaIni + FECHA;
+    const total = fechaFim + FIM;
+    const anc = [[0, segundos(l.pao) - 6], [INTRO, segundos(l.pao)]]
+      .concat(passos.map((p) => [p.chega, segundos(p.h)]))
+      .concat([[fechaFim, segundos(l.fechou)], [total, segundos(l.fechou) + 3]]);
+    const paradas = [INTRO - 0.15].concat(passos.map((p) => p.chega + 0.1)).concat([fechaFim + 0.1]);
+    return { INTRO, passos, fechaIni, fechaFim, total, anc, paradas };
+  }
+  function horaNoVideo(lt, t) {
+    const a = lt.anc;
+    for (let i = 1; i < a.length; i++) {
+      if (t <= a[i][0]) {
+        const u = (t - a[i - 1][0]) / Math.max(0.0001, a[i][0] - a[i - 1][0]);
+        return a[i - 1][1] + u * (a[i][1] - a[i - 1][1]);
+      }
+    }
+    return a[a.length - 1][1];
+  }
+  function marcaAtual(lt, t) {
+    if (t >= lt.fechaFim - 0.2) return 'fim';
+    let atual = 'pao';
+    lt.passos.forEach((p) => { if (t >= p.ini) atual = p.k; });
+    return atual;
+  }
+
+  const video = { lt: null, raf: 0, timer: 0, ultimo: 0, observa: null };
+
+  function desenharVideo() {
+    const tela = document.getElementById('ban-tela');
+    if (!tela || !video.lt) return;
+    const lt = video.lt, t = estado.t;
+    const W = tela.clientWidth, H = tela.clientHeight, k = W / 640;
+    const rotulos = [];
+    function caixa(id, x, y, w, h, a) {
+      const g = document.getElementById('ban-cx-' + id);
+      if (!g) return;
+      g.setAttribute('opacity', a.toFixed(3));
+      g.querySelectorAll('rect').forEach((r) => { r.setAttribute('x', x.toFixed(1)); r.setAttribute('y', y.toFixed(1)); r.setAttribute('width', w.toFixed(1)); r.setAttribute('height', h.toFixed(1)); });
+      rotulos.push({ id, x, y, w, h, a });
+    }
+    const aIni = t < 1.0 ? 1 : limite(1 - (t - 1.0) / 0.2, 0, 1);
+    caixa('papel', 164, 178, 312, 206, aIni);
+    caixa('pao', 182, 208, 258, 136, aIni);
+    let luva = null;
+    lt.passos.forEach((p, i) => {
+      const it = document.getElementById('ban-it-' + i), cm = document.getElementById('ban-cm-' + i);
+      const dt = t - p.ini;
+      const x0 = p.origem[0], y0 = p.origem[1], x1 = BASE.x, y1 = BASE.y;
+      const meia = MEIA[p.ing], centro = CENTRO[p.ing] || [0, 0], mc = MEIA_CAMADA[p.ing];
+      let ax = x1, ay = y1, sc = 0.8, aItem = 0, aCam = 0, aCx = 0, mx = meia[0] * 0.8 + 6, my = meia[1] * 0.8 + 6, cx = centro[0] * 0.8, cy = centro[1] * 0.8;
+      if (dt >= 0 && dt < 1.3) {
+        const u = suaviza(dt / 1.3), cxq = (x0 + x1) / 2, cyq = 120;
+        ax = (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * cxq + u * u * x1;
+        ay = (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * cyq + u * u * y1;
+        aItem = 1; aCx = 1; luva = { x: ax, y: ay, a: 1 };
+      } else if (dt >= 1.3 && dt < 1.55) {
+        const v = (dt - 1.3) / 0.25;
+        sc = 0.8 + 0.2 * v; aItem = 1 - v; aCam = v; aCx = 1;
+        mx = mx + (mc[0] + 4 - mx) * v; my = my + (mc[1] + 4 - my) * v; cx = cx * (1 - v); cy = cy * (1 - v);
+        luva = { x: x1, y: y1 - 60 * v, a: 1 - v };
+      } else if (dt >= 1.55) {
+        aCam = 1; aCx = dt < 1.8 ? 1 : limite(1 - (dt - 1.8) / 0.2, 0, 1);
+        mx = mc[0] + 4; my = mc[1] + 4; cx = 0; cy = 0;
+      }
+      if (it) {
+        it.setAttribute('visibility', aItem > 0 ? 'visible' : 'hidden');
+        it.setAttribute('opacity', aItem.toFixed(3));
+        it.setAttribute('transform', 'translate(' + ax.toFixed(1) + ' ' + ay.toFixed(1) + ') scale(' + sc.toFixed(3) + ')');
+      }
+      if (cm) cm.setAttribute('opacity', aCam.toFixed(3));
+      caixa(String(i), ax + cx - mx, ay + cy - my, 2 * mx, 2 * my, dt >= 0 ? aCx : 0);
+    });
+    const gl = document.getElementById('ban-luva');
+    if (gl) {
+      if (luva && luva.a > 0.02) {
+        gl.setAttribute('visibility', 'visible');
+        gl.setAttribute('opacity', luva.a.toFixed(3));
+        gl.setAttribute('transform', 'translate(' + (luva.x + 8).toFixed(1) + ' ' + (luva.y + 30).toFixed(1) + ') rotate(-12)');
+      } else gl.setAttribute('visibility', 'hidden');
+    }
+    // a tampa vai para cima da base
+    const tampa = document.getElementById('ban-tampa');
+    if (tampa) {
+      let tx = TAMPA.x, ty = TAMPA.y, sx = 1, copa = false;
+      if (t >= lt.fechaIni) {
+        const u = limite((t - lt.fechaIni) / (lt.fechaFim - lt.fechaIni), 0, 1), e = suaviza(u);
+        tx = TAMPA.x + (BASE.x - TAMPA.x) * e;
+        ty = TAMPA.y + (BASE.y - TAMPA.y) * e - 70 * Math.sin(Math.PI * u);
+        sx = Math.max(0.04, Math.abs(1 - 2 * u)); copa = u >= 0.5;
+      }
+      tampa.setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + sx.toFixed(3) + ' 1)');
+      document.getElementById('ban-tampa-miolo').setAttribute('visibility', copa ? 'hidden' : 'visible');
+      document.getElementById('ban-tampa-copa').setAttribute('visibility', copa ? 'visible' : 'hidden');
+    }
+    caixa('fim', BASE.x - 74, BASE.y - 72, 148, 144, t >= lt.fechaFim - 0.2 ? 1 : 0);
+    // as etiquetas (HTML por cima): só aparecem inteiras, nunca meio apagadas
+    rotulos.forEach((r) => {
+      const el = document.getElementById('ban-rt-' + r.id);
+      if (!el) return;
+      if (r.a < 0.5) { el.style.visibility = 'hidden'; return; }
+      el.style.visibility = 'visible';
+      const lw = el.offsetWidth, lh = el.offsetHeight;
+      let left = r.x * k, top = r.y * k - lh - 3;
+      if (r.id === 'pao') top = r.y * k + 4;
+      if (top < 3) top = (r.y + r.h) * k + 3;
+      if (top > H - lh - 3) top = r.y * k + 4;
+      left = limite(left, 3, Math.max(3, W - lw - 3));
+      top = limite(top, 3, Math.max(3, H - lh - 3));
+      el.style.transform = 'translate(' + left.toFixed(1) + 'px,' + top.toFixed(1) + 'px)';
+    });
+    // o relógio, a linha do tempo e o passo de agora
+    const agora = relogio(horaNoVideo(lt, t));
+    const rel = document.getElementById('ban-relogio');
+    if (rel) rel.textContent = 'canal 4 · ' + agora;
+    const hora = document.getElementById('ban-hora');
+    if (hora) hora.textContent = agora;
+    const marca = marcaAtual(lt, t);
+    const legenda = textoDaMarca(marca);
+    const leg = document.getElementById('ban-legenda-video');
+    if (leg) leg.textContent = legenda;
+    const rng = document.getElementById('ban-tempo');
+    if (rng) { rng.value = String(Math.round(t * 10)); rng.setAttribute('aria-valuetext', agora + ' · ' + legenda); }
+    $$('.ban-passo[data-marca]').forEach((b) => {
+      if (b.dataset.marca === String(marca)) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+    });
+  }
+  function textoDaMarca(marca) {
+    const l = LANCHES[estado.lanche];
+    if (marca === 'pao') return 'Começo · o pão, pela ficha · ' + l.pao;
+    if (marca === 'fim') return 'Fechou · a tampa foi para cima da base · ' + l.fechou;
+    const p = estado.leituras[marca];
+    const nome = p.ing === 'nada' ? 'não é ingrediente' : ing(p.ing).nome;
+    return 'Passo ' + (marca + 1) + ' de ' + estado.leituras.length + ' · ' + nome + ' · ' + p.h;
+  }
+  function pararVideo() {
+    if (video.raf) cancelAnimationFrame(video.raf);
+    if (video.timer) clearInterval(video.timer);
+    video.raf = 0; video.timer = 0; estado.tocando = false;
+    atualizarBotaoTocar();
+  }
+  function tocar() {
+    if (!video.lt) return;
+    if (estado.t >= video.lt.total - 0.05) estado.t = 0;
+    estado.tocando = true;
+    atualizarBotaoTocar();
+    if (reduzido()) {
+      // sem movimento: pula de passo em passo
+      const paradas = video.lt.paradas;
+      const proxima = () => {
+        const p = paradas.find((x) => x > estado.t + 0.01);
+        if (p == null) { pararVideo(); return; }
+        estado.t = p; desenharVideo();
+      };
+      proxima();
+      video.timer = setInterval(proxima, 1400);
+      return;
+    }
+    video.ultimo = performance.now();
+    const quadro = (agora) => {
+      const dt = Math.min(0.1, (agora - video.ultimo) / 1000);
+      video.ultimo = agora;
+      estado.t = Math.min(video.lt.total, estado.t + dt);
+      desenharVideo();
+      if (estado.t >= video.lt.total) { pararVideo(); return; }
+      video.raf = requestAnimationFrame(quadro);
+    };
+    video.raf = requestAnimationFrame(quadro);
+  }
+  function atualizarBotaoTocar() {
+    const b = document.getElementById('ban-tocar');
+    if (!b) return;
+    b.innerHTML = ic(estado.tocando ? 'pausar' : 'tocar');
+    b.setAttribute('aria-label', estado.tocando ? 'Pausar o vídeo do lanche' : 'Tocar o vídeo do lanche');
+  }
+  function irAoTempo(t) {
+    pararVideo();
+    estado.t = limite(t, 0, video.lt ? video.lt.total : 0);
+    desenharVideo();
+  }
+  function montarVideo(manterT) {
+    if (video.observa) { video.observa.disconnect(); video.observa = null; }
+    const tela = document.getElementById('ban-tela');
+    if (!tela) { video.lt = null; return; }
+    const l = LANCHES[estado.lanche];
+    video.lt = linhaDoTempo(l);
+    const rng = document.getElementById('ban-tempo');
+    if (rng) rng.max = String(Math.round(video.lt.total * 10));
+    if (!manterT) {
+      const foco = video.lt.passos[l.foco];
+      estado.t = estado.autoplay && !reduzido() ? 0 : foco.chega + 0.1;
+    }
+    desenharVideo();
+    if ('ResizeObserver' in window) {
+      video.observa = new ResizeObserver(() => desenharVideo());
+      video.observa.observe(tela);
+    }
+    if (estado.autoplay && !reduzido() && !manterT) tocar();
+    estado.autoplay = false;
+  }
+
+  // ───────────────────────── peças de HTML ─────────────────────────
+  const chip = (tom, texto) => '<span class="ban-chip ban-chip--' + tom + '">' + texto + '</span>';
+  const alerta = (tom, icone, html, papel) => '<div class="ban-alerta ban-alerta--' + tom + '"' + (papel ? ' role="' + papel + '"' : '') + '>' + ic(icone) + '<div class="ban-alerta-texto">' + html + '</div></div>';
+  const botao = (tipo, html, attrs) => '<button type="button" class="ban-botao ban-botao--' + tipo + '" ' + (attrs || '') + '>' + html + '</button>';
+  const miniPao = (tampa) => '<span class="ban-mini"><svg width="34" height="34" viewBox="-64 -64 128 128" aria-hidden="true" focusable="false"><g>' + (tampa ? '<circle r="61" fill="#B8722C"/><circle r="56" fill="#D79A4E"/>' : PAO_MIOLO) + '</g></svg></span>';
+
+  function htmlControles() {
+    const parte = PARTES.find((p) => p.id === estado.parte);
+    let h = '<div class="ban-grupo" role="group" aria-labelledby="ban-r-parte"><span class="ban-grupo-nome" id="ban-r-parte">Parte</span>' +
+      PARTES.map((p) => '<button type="button" class="ban-estado" id="ban-parte-' + p.id + '" data-acao="parte" data-parte="' + p.id + '" aria-pressed="' + (p.id === estado.parte) + '">' + esc(p.nome) + '</button>').join('') + '</div>';
+    if (parte.situacoes.length) {
+      h += '<div class="ban-grupo" role="group" aria-labelledby="ban-r-sit"><span class="ban-grupo-nome" id="ban-r-sit">Situação</span>' +
+        parte.situacoes.map((s) => '<button type="button" class="ban-estado" id="ban-sit-' + s[0] + '" data-acao="situacao" data-sit="' + s[0] + '" aria-pressed="' + (s[0] === estado.sit[estado.parte]) + '">' + esc(s[1]) + '</button>').join('') + '</div>';
+    }
+    h += '<div class="ban-grupo" role="group" aria-labelledby="ban-r-tema"><span class="ban-grupo-nome" id="ban-r-tema">Tema</span>' +
+      [['aparelho', 'Do aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']].map((t) => '<button type="button" class="ban-estado" id="ban-tema-' + t[0] + '" data-acao="tema" data-tema="' + t[0] + '" aria-pressed="' + (t[0] === estado.tema) + '">' + t[1] + '</button>').join('') + '</div>';
+    return h;
+  }
+
+  function htmlCabecalho() {
+    return '<p class="ban-trilha">Lojas › Loja de exemplo › Treinamento</p>' +
+      '<header class="ban-cab"><p class="ban-cab-sobre">' + ic('loja', 'ban-ic--p') + 'Loja de exemplo</p>' +
+      '<h2 class="ban-cab-titulo">Treinamento <span class="ban-chips" style="font:400 14px/1.4 \'Hanken Grotesk\',sans-serif;text-transform:none">' + chip('vazado', 'canal 4 · bancada de montagem') + chip('neutro', 'lido no computador da loja') + '</span></h2>' +
+      '<p class="ban-cab-texto">O Farol lê os lanches da bancada e mostra o que viu, com cada ingrediente na sua cor. Você confere o lanche inteiro de uma vez; cada conferência vira exemplo na base da bancada.</p></header>';
+  }
+  function htmlAbas(ativa, contaLanches) {
+    const abas = [['lanches', 'Lanches', contaLanches], ['marcar', 'Marcar ingredientes', 0, true], ['ingredientes', 'Ingredientes', estado.ings.length], ['sugestoes', 'Sugestões para as fichas', 3], ['gravacoes', 'Gravações', 2]];
+    return '<div class="ban-abas" role="tablist" aria-label="Partes do treinamento">' + abas.map((a) => {
+      const sel = a[0] === ativa;
+      return '<button type="button" role="tab" class="ban-aba" id="ban-aba-' + a[0] + '" aria-controls="ban-painel-' + ativa + '" aria-selected="' + sel + '" tabindex="' + (sel ? 0 : -1) + '" data-acao="aba" data-aba="' + a[0] + '">' +
+        esc(a[1]) + ' <span class="ban-aba-conta">' + a[2] + '</span>' + (a[3] ? '<span class="ban-novo">novo</span>' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+  function htmlSegLanches(conferir, conferidos, pulados) {
+    return '<div class="ban-seg" role="group" aria-label="Quais lanches">' +
+      '<button type="button" class="ban-seg-op" aria-pressed="true" data-acao="seg-lanches">Para conferir ' + conferir + '</button>' +
+      '<button type="button" class="ban-seg-op" aria-pressed="false" data-acao="seg-lanches">Conferidos ' + conferidos.toLocaleString('pt-BR') + '</button>' +
+      '<button type="button" class="ban-seg-op" aria-pressed="false" data-acao="seg-lanches">Pulados ' + pulados + '</button></div>';
+  }
+  function htmlLinhas(linhas, mais) {
+    return '<ul class="ban-cartao ban-lista" aria-label="Lanches para conferir">' + linhas.map((l) =>
+      '<li><button type="button" class="ban-linha" id="ban-linha-' + l.id + '" data-acao="abrir-lanche" data-sit="' + l.sit + '" aria-haspopup="dialog">' +
+      '<span class="ban-minis" aria-hidden="true">' + miniPao(true) + miniPao(false) + '</span>' +
+      '<span class="ban-linha-meio"><span class="ban-linha-nome"><b>Lanche das ' + l.hora + '</b><small>leitura ao vivo · canal 4</small></span>' +
+      '<span class="ban-chips">' + l.chips.map((c) => chip(c[0], esc(c[1]))).join('') + '</span></span>' + ic('dir') + '</button></li>').join('') +
+      (mais ? '<li class="ban-mais">' + mais + '</li>' : '') + '</ul>';
+  }
+  const LINHAS_CONFERIR = [
+    { id: '2114', hora: '21:14', sit: 'bate', chips: [['neutro', 'o Farol leu: Numero 08 (pedido 48)'], ['ok', 'bate com 1 pedido']] },
+    { id: '2122', hora: '21:22', sit: 'dois', chips: [['atencao', 'dois pedidos batem: 53 e 54']] },
+    { id: '2131', hora: '21:31', sit: 'nenhum', chips: [['atencao', 'nenhum pedido bate']] },
+    { id: '2147', hora: '21:47', sit: 'semfila', chips: [['neutro', 'o Farol acha: Numero 08'], ['vazado', 'sem a fila do Regem']] },
+  ];
+
+  function htmlPaginaLanches(op) {
+    return '<div class="ban-console">' + htmlCabecalho() + htmlAbas('lanches', op.conta) +
+      '<div class="ban-painel-aba" role="tabpanel" id="ban-painel-lanches" aria-labelledby="ban-aba-lanches">' +
+      (op.antes || '') + htmlSegLanches(op.conta, op.conferidos, op.pulados) + '<p class="ban-ajuda">' + op.ajuda + '</p>' + op.lista + '</div></div>';
+  }
+
+  // ───── a gaveta do lanche ─────
+  function htmlGavetaLanche() {
+    const sit = estado.sit.conferir;
+    const l = LANCHES[estado.lanche];
+    const carregando = sit === 'carregando';
+    const r = carregando ? null : resultado();
+    let corpo = '';
+    if (estado.aviso) corpo += alerta(estado.aviso.tom, estado.aviso.icone, estado.aviso.html, 'status');
+    if (carregando) {
+      corpo += '<div class="ban-conferir" aria-busy="true"><div class="ban-secao"><span class="ban-osso" style="aspect-ratio:16/10"></span><span class="ban-osso" style="height:34px"></span></div>' +
+        '<div class="ban-secao"><span class="ban-osso" style="height:22px;width:70%"></span><span class="ban-osso" style="height:86px"></span><span class="ban-osso" style="height:86px"></span><span class="ban-osso" style="height:86px"></span></div>' +
+        '<div class="ban-leu"><span class="ban-osso" style="height:26px;width:50%"></span><span class="ban-osso" style="height:36px"></span></div></div>' +
+        '<p class="ban-sr" role="status">Carregando o lanche das ' + l.hora + '.</p>';
+    } else {
+      corpo += '<div class="ban-conferir">' + htmlVideo(sit) + htmlKds(r) + htmlLeu(r) + '</div>';
+    }
+    const confirmavel = r && (r.semFila || r.escolha);
+    const produto = r ? (r.semFila ? r.palpite : r.escolha ? produtoDe(r.escolha).nome : null) : null;
+    let pe = '';
+    if (carregando) pe = 'Carregando o lanche…';
+    else if (confirmavel) pe = 'Um toque confirma o lanche inteiro: o pão e os ' + estado.leituras.length + ' passos viram exemplos. <span class="ban-kbd">Enter</span> confirma · <span class="ban-kbd">→</span> próximo.';
+    else pe = 'Escolha na lista qual pedido era, ou corrija um passo. <span class="ban-kbd">→</span> próximo.';
+    const botoes =
+      botao('fantasma', 'Não era um lanche', 'data-acao="nao-lanche"' + (carregando ? ' disabled' : '')) +
+      botao('secundario', ic('lapis', 'ban-ic--p') + 'Corrigir', 'data-acao="corrigir" aria-pressed="' + estado.corrigindo + '"' + (carregando ? ' disabled' : '')) +
+      botao('secundario', 'Próximo ' + ic('seta', 'ban-ic--p'), 'data-acao="proximo" aria-keyshortcuts="ArrowRight"' + (carregando ? ' disabled' : '')) +
+      (confirmavel
+        ? botao('primario', ic('certo', 'ban-ic--p') + 'Certo, é o ' + esc(produto) + ' <span class="ban-kbd" aria-hidden="true">Enter</span>', 'id="ban-confirmar" data-acao="confirmar" aria-keyshortcuts="Enter"')
+        : botao('primario', carregando ? 'Carregando' : 'Escolha o pedido', 'id="ban-confirmar" disabled aria-describedby="ban-pe-texto"'));
+    return '<div class="ban-gaveta ban-gaveta--larga" role="dialog" aria-labelledby="ban-g-titulo" aria-describedby="ban-g-desc" data-gaveta="lanche">' +
+      '<span class="ban-alca" aria-hidden="true"></span>' +
+      '<header class="ban-g-cab"><div class="ban-g-cab-texto"><h2 id="ban-g-titulo" class="ban-g-titulo" tabindex="-1">Lanche das ' + l.hora + '</h2>' +
+      '<p id="ban-g-desc" class="ban-g-desc">leitura ao vivo do canal 4 · fechou às ' + l.fechou + ' · ' + l.pos + ' de ' + l.de + ' para conferir</p></div>' +
+      botao('fantasma ban-botao--icone', ic('fechar'), 'data-acao="fechar-lanche" aria-label="Fechar a gaveta do lanche"') + '</header>' +
+      '<div class="ban-g-corpo">' + corpo + '<p class="ban-sr" role="status" id="ban-fala">' + esc(estado.falaGaveta) + '</p></div>' +
+      '<footer class="ban-g-pe"><p class="ban-g-pe-texto" id="ban-pe-texto">' + pe + '</p><div class="ban-g-pe-botoes">' + botoes + '</div></footer></div>';
+  }
+
+  function htmlVideo(sit) {
+    const l = LANCHES[estado.lanche];
+    const titulo = '<header class="ban-secao-cab"><h3 class="ban-secao-titulo" id="ban-t-video">Vídeo pintado</h3>' + chip('vazado', 'canal 4 · bancada de montagem') + '</header>';
+    if (sit === 'apagados') {
+      return '<section class="ban-secao" aria-labelledby="ban-t-video">' + titulo +
+        '<div class="ban-sem-quadros">' + ic('semImagem') + '<b>Os quadros deste lanche saíram.</b><span>Os recortes saem 30 dias depois da conferência, e a noite guardada na loja sai pela folga do disco. A leitura ficou: confira pela fila dos passos, abaixo.</span></div></section>';
+    }
+    const lt = linhaDoTempo(l);
+    const marcas = [[lt.INTRO, FIXA.pao.c]].concat(lt.passos.map((p, k) => [p.chega, corDe(estado.leituras[k].ing).c])).concat([[lt.fechaFim, FIXA.lanche.c]]);
+    const rotulos = [['papel', 'Papel · lugar do lanche', FIXA.papel], ['pao', 'Pão · pela ficha', FIXA.pao]]
+      .concat(estado.leituras.map((p, k) => [String(k), (p.ing === 'nada' ? 'não é ingrediente' : ing(p.ing).nome) + (p.certeza === 'baixa' ? '?' : ''), corDe(p.ing), k]))
+      .concat([['fim', 'Fechou · ' + rotuloDoFim(), FIXA.lanche]]);
+    const htmlRotulos = rotulos.map((r) => {
+      const base = 'class="ban-rotulo" id="ban-rt-' + r[0] + '" style="' + estiloCor(r[2]) + ';visibility:hidden"';
+      if (estado.corrigindo && r[3] != null) return '<button type="button" ' + base + ' data-acao="passo" data-k="' + r[3] + '" aria-label="Corrigir o passo ' + (r[3] + 1) + ': ' + esc(r[1]) + '">' + esc(r[1]) + '</button>';
+      return '<span ' + base + ' aria-hidden="true">' + esc(r[1]) + '</span>';
+    }).join('');
+    return '<section class="ban-secao ban-video" aria-labelledby="ban-t-video">' + titulo +
+      '<div class="ban-tela" id="ban-tela">' + svgDaBancada(l, estado.leituras) +
+      '<div class="ban-rotulos">' + htmlRotulos + '</div><span class="ban-relogio" id="ban-relogio" aria-hidden="true">canal 4</span></div>' +
+      '<div class="ban-video-controle">' +
+      botao('secundario ban-botao--icone', ic('tocar'), 'id="ban-tocar" data-acao="tocar" aria-label="Tocar o vídeo do lanche"') +
+      '<div class="ban-tempo"><label class="ban-sr" for="ban-tempo">Linha do tempo do lanche</label>' +
+      '<input type="range" id="ban-tempo" min="0" max="' + Math.round(lt.total * 10) + '" step="1" value="0">' +
+      '<span class="ban-marcas" aria-hidden="true">' + marcas.map((m) => '<i style="left:' + (m[0] / lt.total * 100).toFixed(2) + '%;--c:' + m[1] + '"></i>').join('') + '</span></div>' +
+      '<span class="ban-hora" id="ban-hora" aria-hidden="true">' + l.pao + '</span>' +
+      botao('fantasma ban-botao--icone', ic('esq'), 'data-acao="passo-ant" aria-label="Passo anterior"') +
+      botao('fantasma ban-botao--icone', ic('dir'), 'data-acao="passo-prox" aria-label="Próximo passo"') + '</div>' +
+      '<p class="ban-legenda-video" id="ban-legenda-video">' + l.pao + '</p>' +
+      '<p class="ban-nota-pequena">Desenho para mostrar a ideia. Na tela de verdade, o vídeo é o folhear dos recortes dos passos que já sobem hoje, cada um com a caixa na cor do ingrediente: nada novo sai da loja. Caixa cheia: ingrediente; tracejada: o papel, o pão e o lanche fechado.</p></section>';
+  }
+  function rotuloDoFim() {
+    const sit = estado.sit.conferir;
+    if (sit === 'carregando') return '';
+    const r = resultado();
+    if (r.semFila) return 'o Farol acha ' + r.palpite;
+    if (r.escolha) return textoDoProduto(r.escolha);
+    return r.batem.length > 1 ? 'qual pedido?' : 'nenhum pedido bate';
+  }
+
+  function htmlKds(r) {
+    const l = LANCHES[estado.lanche];
+    const sit = estado.sit.conferir;
+    let h = '<section class="ban-secao ban-kds" aria-labelledby="ban-t-kds"><header class="ban-secao-cab"><h3 class="ban-secao-titulo" id="ban-t-kds">Pedidos abertos no KDS às ' + l.hora + '</h3></header>';
+    if (r.semFila) {
+      h += alerta('atencao', 'alerta', '<b>A fila do Regem não chegou para este horário.</b> A nuvem não conseguiu ler a fila entre 21:40 e 21:55: o Regem não respondeu. A conferência continua pela ficha, como hoje.');
+      const perto = Object.keys(FICHAS).map((nome) => {
+        const c = compara(r.vis, item(nome));
+        return { nome, c };
+      }).sort((a, b) => a.c.dif - b.c.dif).slice(0, 2);
+      h += '<p class="ban-ajuda">Pelas fichas, os mais perto do que o Farol viu:</p><ul class="ban-pedidos">' + perto.map((p) => {
+        const partes = [];
+        if (p.c.falta.length) partes.push('falta ' + lista(p.c.falta.map(nomeMin)) + (p.c.falta.length === 1 ? ' (pode ter sido "sem ' + nomeMin(p.c.falta[0]) + '")' : ''));
+        if (p.c.sobra.length) partes.push('sobra ' + lista(p.c.sobra.map(nomeMin)) + (p.c.sobra.length === 1 ? ' (pode ter sido adicional)' : ''));
+        return '<li class="ban-pedido ban-pedido--nao"><div class="ban-pedido-cab"><span class="ban-pedido-num">' + esc(p.nome) + '</span>' + chip('neutro', 'pela ficha') + '</div><p class="ban-porque">' + esc(partes.join('; ')) + '</p></li>';
+      }).join('') + '</ul></section>';
+      return h;
+    }
+    const ambiguo = r.batem.length !== 1;
+    if (r.batem.length === 1 && !r.manual) {
+      h += '<p class="ban-ajuda">Da fila da cozinha do Regem: o que estava aberto quando o lanche começou. Bate 1 de ' + r.av.length + '.</p>';
+    } else if (r.batem.length > 1) {
+      h += alerta('atencao', 'alerta', '<b>Dois pedidos batem com o que o Farol viu.</b> Ele não escolhe: diga qual era.');
+    } else if (r.batem.length === 0) {
+      h += alerta('neutro', 'info', '<b>Nenhum pedido aberto bate.</b> O Farol não escolhe: escolha o pedido na lista ou corrija um passo.');
+    } else {
+      h += '<p class="ban-ajuda">Da fila da cozinha do Regem: o que estava aberto quando o lanche começou.</p>';
+    }
+    const ordem = r.av.slice().sort((a, b) => (b.bate ? 1 : 0) - (a.bate ? 1 : 0) || a.perto.dif - b.perto.dif);
+    h += '<ul class="ban-pedidos">' + ordem.map((a) => {
+      const escolhido = estado.escolhido === a.pedido.n;
+      const classe = a.bate ? 'ban-pedido--bate' : 'ban-pedido--nao';
+      let porque;
+      if (a.bate) porque = 'bate: ' + textoDoProduto(a).replace(/ \(pedido \d+\)$/, '') + ' — ' + lista(r.vis.map(nomeMin)) + (r.batem.length === 1 ? '; ' + distintivo(r, a) : '');
+      else porque = 'não bate: ' + porqueNao(a);
+      const itens = a.pedido.itens.map((it) => '<li class="ban-item"><span class="ban-item-nome">' + esc(it.nome) + '</span>' +
+        (it.nome !== it.lanche ? '<span class="ban-item-de">lanche: ' + esc(it.lanche) + '</span>' : '') +
+        it.sem.map((s) => chip('critico', 'sem ' + esc(nomeMin(s)))).join('') + it.com.map((c) => chip('atencao', '+ ' + esc(nomeMin(c)))).join('') + '</li>').join('');
+      const acao = ambiguo || r.manual
+        ? '<div class="ban-pedido-acoes">' + botao('secundario ban-botao--mini', escolhido ? ic('certo', 'ban-ic--p') + 'Escolhido' : 'É este', 'id="ban-este-' + a.pedido.n + '" data-acao="e-este" data-n="' + a.pedido.n + '" aria-pressed="' + escolhido + '" aria-label="É o pedido ' + a.pedido.n + '"') + '</div>'
+        : '';
+      return '<li class="ban-pedido ' + classe + (escolhido ? ' ban-pedido--escolhido' : '') + '"><div class="ban-pedido-cab"><span class="ban-pedido-num">Pedido ' + a.pedido.n + '</span><span class="ban-pedido-hora">entrou ' + a.pedido.entrou + '</span>' +
+        (a.bate ? chip('ok', 'bate') : chip('neutro', 'não bate')) + '</div><ul class="ban-itens">' + itens + '</ul><p class="ban-porque">' + esc(porque) + '</p>' + acao + '</li>';
+    }).join('') + '</ul>';
+    if (r.batem.length === 0) {
+      h += '<div class="ban-select-linha"><label class="ban-nome-campo" for="ban-outro">Era um lanche fora desta lista</label><select id="ban-outro" class="ban-entrada" data-acao="outro"><option value="">Escolha o produto…</option>' +
+        Object.keys(FICHAS).map((n) => '<option>' + esc(n) + '</option>').join('') + '</select></div>';
+    }
+    return h + '</section>';
+  }
+
+  function htmlLeu(r) {
+    const l = LANCHES[estado.lanche];
+    let titulo;
+    if (r.semFila) titulo = 'O Farol acha: ' + esc(r.palpite) + ' (pela ficha)';
+    else if (r.escolha && r.manual) titulo = 'Você escolheu: ' + esc(textoDoProduto(r.escolha));
+    else if (r.escolha) titulo = 'O Farol leu: ' + esc(textoDoProduto(r.escolha));
+    else if (r.batem.length > 1) titulo = 'O Farol leu: dois pedidos batem';
+    else titulo = 'O Farol leu: nenhum pedido bate';
+    const produto = r.semFila ? r.palpite : r.escolha ? produtoDe(r.escolha).nome : null;
+    const pao = produto && FICHAS[produto] ? FICHAS[produto].pao : 'pão';
+    const pao1 = pao.charAt(0).toUpperCase() + pao.slice(1);
+    // sem os quadros (saíram), o passo só vira botão para corrigir: não há vídeo para onde ir
+    const semVideo = estado.sit.conferir === 'apagados';
+    const peca = (botao, attrs, miolo) => botao
+      ? '<li><button type="button" ' + attrs + '>' + miolo + '</button></li>'
+      : '<li><span ' + attrs.replace(/ (data-acao|data-k|data-marca|aria-label)="[^"]*"/g, '') + '>' + miolo + '</span></li>';
+    const passos = [];
+    passos.push(peca(!semVideo, 'class="ban-passo ban-passo--fixo" data-acao="ir-marca" data-marca="pao" style="' + estiloCor(FIXA.pao) + '" aria-label="O pão, ' + esc(pao) + ', pela ficha, ' + l.pao + '. Ver no vídeo"',
+      '<span class="ban-passo-n" aria-hidden="true">P</span><span>' + esc(pao1) + ' · pela ficha</span><span class="ban-passo-hora">' + l.pao + '</span>'));
+    estado.leituras.forEach((p, k) => {
+      const nome = p.ing === 'nada' ? 'não é ingrediente' : ing(p.ing).nome;
+      const aberto = estado.passoAberto === k;
+      const rotuloAria = (estado.corrigindo ? 'Corrigir o passo ' : 'Passo ') + (k + 1) + ', ' + p.h + ': ' + nome + (p.certeza === 'baixa' ? ', pouca certeza' : '') + (p.corrigido ? ', corrigido' : '') + (estado.corrigindo ? '' : '. Ver no vídeo');
+      passos.push(peca(!semVideo || estado.corrigindo, 'class="ban-passo' + (p.ing === 'nada' ? ' ban-passo--fixo' : '') + '" id="ban-passo-' + k + '" data-acao="passo" data-k="' + k + '" data-marca="' + k + '" style="' + estiloCor(corDe(p.ing)) + '" aria-label="' + esc(rotuloAria) + '"' +
+        (estado.corrigindo ? ' aria-expanded="' + aberto + '"' + (aberto ? ' aria-controls="ban-corrigir"' : '') : ''),
+        '<span class="ban-passo-n" aria-hidden="true">' + (k + 1) + '</span><span>' + esc(nome) + (p.certeza === 'baixa' ? '?' : '') + '</span><span class="ban-passo-hora">' + p.h + '</span>' +
+        (p.corrigido ? '<span class="ban-passo-tag">corrigido</span>' : '')));
+    });
+    passos.push(peca(!semVideo, 'class="ban-passo ban-passo--fixo" data-acao="ir-marca" data-marca="fim" style="' + estiloCor(FIXA.lanche) + '" aria-label="Fechou às ' + l.fechou + '. Ver no vídeo"',
+      '<span class="ban-passo-n" aria-hidden="true">' + ic('certo', 'ban-ic--p') + '</span><span>Fechou</span><span class="ban-passo-hora">' + l.fechou + '</span>'));
+    let h = '<section class="ban-secao ban-leu" aria-labelledby="ban-t-leu"><h3 class="ban-leu-titulo" id="ban-t-leu">' + titulo + '</h3>' +
+      '<ol class="ban-passos" aria-label="Os passos, na ordem">' + passos.join('') + '</ol>';
+    if (estado.corrigindo && estado.passoAberto == null) {
+      h += '<p class="ban-dica">' + ic('lapis', 'ban-ic--p') + '<span>' + (semVideo ? 'Toque no passo errado, na fila acima.' : 'Toque no passo errado: no vídeo ou na fila acima.') + ' O lanche continua sendo conferido inteiro.</span></p>';
+    }
+    if (estado.corrigindo && estado.passoAberto != null) h += htmlCorrigir();
+    h += '<p class="ban-ajuda">' + (r.semFila
+      ? 'Sem a fila, vale o que vale hoje: o palpite pela ficha. Um toque confirma o lanche inteiro.'
+      : semVideo ? 'Sem os quadros, confira pela fila dos passos. Para trocar um nome, use Corrigir.'
+      : 'Toque num passo para vê-lo no vídeo. Para trocar um nome, use Corrigir.') + '</p>';
+    return h + '</section>';
+  }
+  function htmlCorrigir() {
+    const k = estado.passoAberto, p = estado.leituras[k];
+    const nome = p.ing === 'nada' ? 'não é ingrediente' : nomeMin(p.ing);
+    const opcoes = estado.ings.filter((i) => i.visivel !== false).map((i) =>
+      '<button type="button" class="ban-opcao" data-acao="escolher-ing" data-ing="' + i.id + '" style="' + estiloCor(COR[i.cor]) + '" aria-pressed="' + (p.ing === i.id) + '"><span class="ban-opcao-ponto" aria-hidden="true"></span>' + esc(i.nome) + '</button>').join('') +
+      '<button type="button" class="ban-opcao ban-opcao--nada" data-acao="escolher-ing" data-ing="nada" style="' + estiloCor(FIXA.nada) + '" aria-pressed="' + (p.ing === 'nada') + '"><span class="ban-opcao-ponto" aria-hidden="true"></span>Não é ingrediente</button>';
+    return '<div class="ban-corrigir" id="ban-corrigir" role="group" aria-labelledby="ban-corrigir-t"><p class="ban-corrigir-titulo" id="ban-corrigir-t"><span>Passo ' + (k + 1) + ' · ' + p.h + ' — o Farol leu <b>' + esc(nome) + '</b>' + (p.certeza === 'baixa' ? ', com pouca certeza' : '') + '. O que era?</span></p>' +
+      '<div class="ban-opcoes">' + opcoes + '</div><div class="ban-botoes">' + botao('fantasma ban-botao--mini', 'Cancelar', 'data-acao="fechar-picker"') + '</div></div>';
+  }
+
+  // ───── Ingredientes ─────
+  function situacaoDoIngrediente(i) {
+    if (i.visivel === false) return { id: 'naove', tom: 'neutro', texto: 'não se vê de cima' };
+    if (i.ex === 0) return { id: 'semex', tom: 'critico', texto: 'sem exemplo' };
+    if (i.ex >= i.meta && i.de >= 50 && i.rec >= 45) return { id: 'meta', tom: 'ok', texto: 'na meta — não pergunto mais (confiro 1 em 20)' };
+    return { id: 'aprendendo', tom: 'atencao', texto: 'aprendendo' };
+  }
+  function detalheDoIngrediente(i) {
+    if (i.visivel === false) return 'não entra na meta';
+    if (i.ex === 0) return 'ganha exemplo quando um lanche com ele for conferido';
+    const rec = 'reconhece ' + i.rec + (i.de >= 50 ? ' dos últimos 50' : ' de ' + i.de);
+    if (i.ex >= i.meta && !(i.de >= 50 && i.rec >= 45)) return rec + ': falta chegar a 9 em 10';
+    return rec;
+  }
+  function textoExemplos(i) {
+    return 'Exemplos: <b class="ban-mono">' + Math.min(i.ex, i.meta) + ' de ' + i.meta + '</b>' + (i.ex > i.meta ? ' <small>(' + i.ex + ' ao todo)</small>' : '');
+  }
+  function barra(i) {
+    const parte = Math.min(1, i.ex / i.meta);
+    const ok = situacaoDoIngrediente(i).id === 'meta';
+    return '<span class="ban-barra' + (ok ? ' ban-barra--ok' : '') + '" role="img" aria-label="' + Math.min(i.ex, i.meta) + ' de ' + i.meta + ' exemplos"><i style="width:' + Math.max(1.5, parte * 100).toFixed(1) + '%"></i></span>';
+  }
+  function grupos() {
+    const vis = estado.ings.filter((i) => i.visivel !== false);
+    return {
+      todos: estado.ings,
+      aprendendo: estado.ings.filter((i) => situacaoDoIngrediente(i).id === 'aprendendo'),
+      meta: estado.ings.filter((i) => situacaoDoIngrediente(i).id === 'meta'),
+      semex: estado.ings.filter((i) => situacaoDoIngrediente(i).id === 'semex'),
+      semfoto: vis.filter((i) => i.fotos === 0),
+    };
+  }
+  function htmlPaginaIngredientes(dentro) {
+    return '<div class="ban-console">' + htmlCabecalho() + htmlAbas('ingredientes', 41) +
+      '<div class="ban-painel-aba" role="tabpanel" id="ban-painel-ingredientes" aria-labelledby="ban-aba-ingredientes">' + dentro + '</div></div>';
+  }
+  function htmlListaIngredientes() {
+    const sit = estado.sit.ingredientes;
+    if (sit === 'carregando') {
+      return '<div class="ban-seg" aria-hidden="true"><span class="ban-osso" style="height:36px;width:120px;border-radius:999px"></span><span class="ban-osso" style="height:36px;width:150px;border-radius:999px"></span><span class="ban-osso" style="height:36px;width:130px;border-radius:999px"></span></div>' +
+        '<div class="ban-cartao" style="padding:14px;display:flex;flex-direction:column;gap:12px" aria-busy="true">' + [1, 2, 3, 4, 5].map(() => '<span class="ban-osso" style="height:52px"></span>').join('') + '</div><p class="ban-sr" role="status">Carregando os ingredientes.</p>';
+    }
+    if (sit === 'erro') {
+      return alerta('neutro', 'info', 'A lista dos ingredientes não veio agora. A conferência dos lanches continua normalmente.', 'alert') +
+        '<div class="ban-botoes">' + botao('secundario', ic('repetir', 'ban-ic--p') + 'Tentar de novo', 'data-acao="tentar"') + '</div>';
+    }
+    if (sit === 'vazio') {
+      return '<div class="ban-vazio"><span class="ban-vazio-icone">' + ic('lista') + '</span><h3 class="ban-vazio-titulo">Nenhum ingrediente ainda</h3>' +
+        '<p class="ban-vazio-texto">Os ingredientes aparecem aqui quando o primeiro lanche desta bancada for conferido. As fotos de referência de cada ingrediente ficam em Fichas.</p>' +
+        botao('secundario', 'Ir para Fichas', 'data-acao="ir-fichas"') + '</div>';
+    }
+    const g = grupos();
+    const filtros = [['todos', 'Todos'], ['aprendendo', 'Aprendendo'], ['meta', 'Na meta'], ['semex', 'Sem exemplo'], ['semfoto', 'Sem foto']];
+    let h = (estado.avisoLista ? alerta('ok', 'certo', estado.avisoLista, 'status') : '') +
+      '<div class="ban-seg" role="group" aria-label="Quais ingredientes">' + filtros.map((f) =>
+        '<button type="button" class="ban-seg-op" id="ban-filtro-' + f[0] + '" data-acao="filtro-ing" data-f="' + f[0] + '" aria-pressed="' + (estado.filtro === f[0]) + '">' + f[1] + ' ' + g[f[0]].length + '</button>').join('') + '</div>';
+    const lista2 = g[estado.filtro];
+    if (!lista2.length) {
+      h += '<div class="ban-vazio"><span class="ban-vazio-icone">' + ic('lista') + '</span><h3 class="ban-vazio-titulo">Nenhum ingrediente com esse filtro</h3><p class="ban-vazio-texto">Volte a ver todos.</p>' + botao('secundario', 'Ver todos', 'data-acao="filtro-ing" data-f="todos"') + '</div>';
+    } else {
+      h += '<ul class="ban-cartao ban-ings" aria-label="Ingredientes desta bancada">' + lista2.map((i) => {
+        const s = situacaoDoIngrediente(i);
+        const cor = i.cor ? COR[i.cor] : null;
+        const como = cor
+          ? '<span class="ban-etiqueta" style="' + estiloCor(cor) + '">' + esc(i.nome) + '</span><small>' + cor.nome + '</small>'
+          : '<small>não aparece no vídeo</small>';
+        const ex = i.visivel === false ? '<small>' + detalheDoIngrediente(i) + '</small>' : '<span>' + textoExemplos(i) + '</span>' + barra(i) + '<small>' + detalheDoIngrediente(i) + '</small>';
+        return '<li><button type="button" class="ban-ing" id="ban-ing-' + i.id + '" data-acao="ingrediente" data-id="' + i.id + '" aria-haspopup="dialog">' +
+          '<span class="ban-ing-amostra' + (cor ? '' : ' ban-ing-amostra--sem') + '"' + (cor ? ' style="--c:' + cor.c + '"' : '') + ' aria-hidden="true"></span>' +
+          '<span class="ban-ing-nome"><b>' + esc(i.nome) + '</b><small>' + esc(i.produtos) + '</small></span>' +
+          '<span class="ban-ing-como">' + como + '</span>' +
+          '<span class="ban-ing-ex">' + ex + '</span>' +
+          '<span class="ban-ing-estado"><span class="ban-chips">' + chip('neutro', i.fotos ? i.fotos + (i.fotos === 1 ? ' foto' : ' fotos') : 'sem foto') + chip(s.tom, s.texto) + '</span></span>' +
+          ic('dir', 'ban-ing-seta') + '</button></li>';
+      }).join('') + '</ul>';
+    }
+    h += '<p class="ban-ajuda">Os ingredientes dos lanches que já passaram por esta bancada. A cor pinta a caixa do ingrediente no vídeo e o passo na fila; a meta diz quando o Farol para de perguntar. Outro ingrediente da loja entra aqui quando um lanche que o leva for conferido nela.</p>';
+    h += '<section class="ban-cartao ban-alem" aria-labelledby="ban-t-alem"><h3 class="ban-secao-titulo" id="ban-t-alem">Na bancada, além dos ingredientes</h3><ul class="ban-alem-lista">' +
+      '<li class="ban-alem-item"><span class="ban-ing-amostra" style="--c:' + FIXA.papel.c + '" aria-hidden="true"></span><span class="ban-alem-texto"><b>Papel e caixa</b><small>O lugar do lanche: é onde o Farol procura o pão e os ingredientes. Não entram na conferência.</small><span class="ban-chips"><span class="ban-etiqueta ban-etiqueta--fixa" style="' + estiloCor(FIXA.papel) + '">Papel · lugar do lanche</span>' + chip('vazado', 'cor fixa: grafite') + '</span></span></li>' +
+      '<li class="ban-alem-item"><span class="ban-ing-amostra" style="--c:' + FIXA.pao.c + '" aria-hidden="true"></span><span class="ban-alem-texto"><b>Pão</b><small>O Farol diz o pão pela ficha do lanche que bateu, não pela imagem (regra do dono).</small><span class="ban-chips"><span class="ban-etiqueta ban-etiqueta--fixa" style="' + estiloCor(FIXA.pao) + '">Pão · pela ficha</span>' + chip('vazado', 'cor fixa: trigo') + '</span></span></li>' +
+      '</ul><p class="ban-ajuda">As duas cores ficam fora da paleta e não mudam. No vídeo, a caixa delas é tracejada, para não se confundir com um ingrediente.</p></section>';
+    return h;
+  }
+
+  function htmlGavetaIngrediente() {
+    const i = ing(estado.editando);
+    const s = situacaoDoIngrediente(i);
+    const usadas = {};
+    estado.ings.forEach((x) => { if (x.cor && x.id !== i.id) (usadas[x.cor] = usadas[x.cor] || []).push(x.nome); });
+    let cor = '';
+    if (i.visivel === false) {
+      cor = '<section class="ban-secao" aria-labelledby="ban-gi-t-cor"><h3 class="ban-secao-titulo" id="ban-gi-t-cor">Cor no vídeo</h3>' +
+        alerta('neutro', 'info', 'Este ingrediente não se vê de cima: não tem caixa no vídeo, nem cor, nem meta.') + '</section>';
+    } else {
+      const livres = PALETA.filter((p) => !usadas[p.id] && p.id !== i.cor).map((p) => p.nome);
+      const repetida = usadas[i.cor];
+      cor = '<section class="ban-secao" aria-labelledby="ban-gi-t-cor"><h3 class="ban-secao-titulo" id="ban-gi-t-cor">Cor no vídeo</h3>' +
+        '<p class="ban-ajuda">Pinta a caixa do ' + esc(i.nome.toLowerCase()) + ' no vídeo, o passo na fila e a etiqueta.</p>' +
+        '<div class="ban-cores" role="radiogroup" aria-labelledby="ban-gi-t-cor">' + PALETA.map((p) => {
+          const sel = p.id === i.cor;
+          const sobre = sel ? 'escolhida' : usadas[p.id] ? 'em uso: ' + usadas[p.id].join(', ') : 'livre';
+          return '<button type="button" role="radio" class="ban-cor" id="ban-cor-' + p.id + '" data-acao="cor" data-cor="' + p.id + '" aria-checked="' + sel + '" tabindex="' + (sel ? 0 : -1) + '" style="--c:' + p.c + '">' +
+            '<span class="ban-cor-amostra" aria-hidden="true"></span><span>' + p.nome + '</span><small>' + esc(sobre) + '</small></button>';
+        }).join('') + '</div>' +
+        (repetida ? alerta('atencao', 'alerta', '<b>' + COR[i.cor].nome + ' já pinta ' + esc(lista(repetida)) + '.</b> Duas caixas da mesma cor confundem no vídeo: prefira uma livre' + (livres.length ? ' (' + esc(lista(livres, 'ou')) + ')' : '') + '.', 'status') : '') +
+        '</section>' +
+        '<section class="ban-secao" aria-labelledby="ban-gi-t-como"><h3 class="ban-secao-titulo" id="ban-gi-t-como">Como aparece</h3>' + htmlAmostraVideo(i) + '</section>' +
+        '<section class="ban-secao" aria-labelledby="ban-gi-t-meta"><h3 class="ban-secao-titulo" id="ban-gi-t-meta">Meta</h3>' +
+        '<label class="ban-nome-campo" for="ban-gi-meta">Exemplos para a meta</label><select id="ban-gi-meta" class="ban-entrada" data-acao="meta">' +
+        [50, 100, 120, 150, 200].map((m) => '<option value="' + m + '"' + (m === i.meta ? ' selected' : '') + '>' + m + (m === 100 ? ' (o padrão)' : '') + '</option>').join('') + '</select>' +
+        '<p class="ban-ajuda">Na meta — os exemplos e 9 em 10 reconhecidos nos últimos 50 —, o Farol para de perguntar este ingrediente e confere 1 em 20.</p></section>' +
+        '<section class="ban-secao" aria-labelledby="ban-gi-t-and"><h3 class="ban-secao-titulo" id="ban-gi-t-and">Andamento</h3>' +
+        '<span>' + textoExemplos(i) + '</span>' + barra(i) + '<p class="ban-ajuda">' + esc(detalheDoIngrediente(i)) + '</p><div class="ban-chips">' + chip(s.tom, s.texto) + '</div></section>';
+    }
+    const fotos = '<section class="ban-secao" aria-labelledby="ban-gi-t-fotos"><h3 class="ban-secao-titulo" id="ban-gi-t-fotos">Fotos de referência · ' + i.fotos + ' de 6</h3>' +
+      '<div class="ban-fotos" aria-hidden="true">' + Array.from({ length: Math.max(1, i.fotos) }, (_, n) => '<span class="ban-foto">' + (i.fotos ? 'foto ' + (n + 1) : 'sem foto') + '</span>').join('') + '</div>' +
+      '<p class="ban-ajuda">Como hoje: enviar foto, "Como fotografar" e o "Não se vê de cima" ficam aqui, sem mudança.</p></section>';
+    return '<div class="ban-gaveta ban-gaveta--estreita" role="dialog" aria-labelledby="ban-gi-titulo" aria-describedby="ban-gi-desc" data-gaveta="ingrediente">' +
+      '<span class="ban-alca" aria-hidden="true"></span>' +
+      '<header class="ban-g-cab"><div class="ban-g-cab-texto"><h2 id="ban-gi-titulo" class="ban-g-titulo" tabindex="-1">' + esc(i.nome) + '</h2><p id="ban-gi-desc" class="ban-g-desc">entra em ' + esc(i.produtos) + '</p></div>' +
+      botao('fantasma ban-botao--icone', ic('fechar'), 'data-acao="fechar-ingrediente" aria-label="Fechar a gaveta do ingrediente"') + '</header>' +
+      '<div class="ban-g-corpo"><div class="ban-chips">' + chip('neutro', i.fotos ? i.fotos + (i.fotos === 1 ? ' foto sua' : ' fotos suas') : 'sem foto') + chip('neutro', i.ex + ' exemplos da bancada') + '</div>' + cor + fotos + '</div>' +
+      '<footer class="ban-g-pe"><p class="ban-g-pe-texto" role="status" id="ban-gi-gravado">' + esc(estado.gravado || 'Grava na hora, como as fotos.') + '</p><div class="ban-g-pe-botoes">' + botao('primario', 'Fechar', 'data-acao="fechar-ingrediente"') + '</div></footer></div>';
+  }
+  function htmlAmostraVideo(i) {
+    const cor = COR[i.cor];
+    const m = MEIA[i.id] || [30, 26], c = CENTRO[i.id] || [0, 0];
+    const cx = 160 + c[0], cy = 80 + c[1];
+    const x = cx - m[0] - 6, y = cy - m[1] - 6, w = 2 * (m[0] + 6), h = 2 * (m[1] + 6);
+    return '<div class="ban-amostra-video"><svg viewBox="0 0 320 140" aria-hidden="true" focusable="false"><rect width="320" height="140" fill="#B4BCC2"/>' +
+      '<rect x="110" y="56" width="140" height="84" fill="#F5F0E4"/><g transform="translate(160 80)">' + (FORMA[i.id] || '') + '</g>' +
+      '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="7" fill="none" stroke="#0E0E0E" stroke-opacity=".55" stroke-width="7"/>' +
+      '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="7" fill="none" stroke="' + cor.c + '" stroke-width="3.5"/></svg>' +
+      '<span class="ban-rotulo" style="' + estiloCor(cor) + ';left:' + (x / 320 * 100).toFixed(2) + '%;top:' + (y / 140 * 100).toFixed(2) + '%">' + esc(i.nome) + '</span></div>' +
+      '<p class="ban-ajuda">Assim a caixa acompanha o ' + esc(i.nome.toLowerCase()) + ' no vídeo, e o passo dele na fila fica na mesma cor.</p>';
+  }
+
+  // ───── Treino automático ─────
+  function htmlCartaoAuto() {
+    const sit = estado.sit.auto;
+    const regra = '<p class="ban-regra"><b>A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só lanche aberto no KDS, ele viu ao menos 40% da ficha desse lanche e não teve dúvida; o resto vem para você.</p>';
+    const cab = (estadoChip) => '<header class="ban-auto-cab"><span class="ban-auto-icone" aria-hidden="true">' + ic('raio') + '</span><h3 class="ban-auto-titulo" id="ban-t-auto">Treino automático</h3>' + estadoChip + '</header>';
+    let h = '<section class="ban-cartao ban-auto" aria-labelledby="ban-t-auto">';
+    if (sit === 'desligado' || sit === 'confirmar' || sit === 'pacote') {
+      h += cab(chip('neutro', 'desligado'));
+      h += '<p class="ban-auto-texto">Hoje toda leitura espera alguém conferir. Ligado, o Farol confirma sozinho o lanche que bate com um só pedido aberto no KDS, sem dúvida, e só o resto vem para você.</p>' + regra;
+      h += '<p class="ban-ajuda">Nasce desligado; quem liga é o dono. Enquanto estiver desligado, o envio do material para conferir continua pausado (desde 28/11). Na prova com a noite de 16/12, ele confirmaria sozinho 1 em cada 10 lanches (10% a 15%). Ligado, ele já confirma sozinho na primeira noite.</p>';
+      if (sit === 'pacote') {
+        h += alerta('neutro', 'info', '<span id="ban-auto-motivo">Para ligar, o computador da loja precisa do pacote novo, que lê a fila da cozinha (fase B3). Ele ainda está no pacote de antes.</span>');
+        h += '<div class="ban-botoes">' + botao('primario', 'Ligar', 'disabled aria-describedby="ban-auto-motivo"') + '</div>';
+      } else if (sit === 'confirmar') {
+        h += '<div class="ban-confirma" role="group" aria-labelledby="ban-t-confirma"><p class="ban-nome-campo" id="ban-t-confirma">Ligar o treino automático?</p><ul>' +
+          '<li>Já na primeira noite, o Farol confirma sozinho o lanche que bate com um só pedido aberto no KDS. Dois lanches da mesma família abertos (Numero 01 e Numero 11) vêm para você.</li>' +
+          '<li>1 em 20 dos confirmados sozinhos vem para você conferir.</li>' +
+          '<li>O envio do material volta (a pausa de 28/11 acaba), e "Para conferir" traz só as dúvidas.</li>' +
+          '<li>Dá para desligar a qualquer hora.</li></ul>' +
+          '<div class="ban-botoes">' + botao('primario', 'Ligar o treino automático', 'id="ban-auto-ligar" data-acao="auto-ligar"') + botao('secundario', 'Cancelar', 'data-acao="auto-cancelar"') + '</div></div>';
+      } else {
+        h += '<div class="ban-botoes">' + botao('primario', 'Ligar', 'id="ban-auto-pergunta" data-acao="auto-pergunta"') + '</div>';
+      }
+    } else if (sit === 'esperando') {
+      h += cab(chip('ok', 'ligado'));
+      h += '<p class="ban-auto-texto">Ligado em 17/12 às 21:40. O primeiro resumo sai depois que a loja fechar. Até lá, "Para conferir" segue como está.</p>' + regra +
+        '<div class="ban-botoes">' + botao('fantasma', 'Desligar', 'data-acao="auto-desligar"') + '</div>';
+    } else if (sit === 'ligado') {
+      h += cab(chip('ok', 'ligado') + chip('exemplo', 'a prova de 16/12'));
+      h += '<p class="ban-noite"><b>Noite de 16/12:</b> 181 lanches lidos · 19 confirmados sozinhos · 120 para você · 42 sem ingrediente visto</p>' +
+        '<span class="ban-pilha" role="img" aria-label="Noite de 16/12, a prova: de 181 lanches lidos, 19 confirmados sozinhos, 120 para você e 42 sem ingrediente visto"><i class="ban-cor-ok" style="width:10.50%"></i><i class="ban-cor-facho" style="width:66.30%"></i><i class="ban-cor-na" style="width:23.20%"></i></span>' +
+        '<ul class="ban-legenda"><li><i class="ban-cor-ok" aria-hidden="true"></i>confirmados sozinhos: 19</li><li><i class="ban-cor-facho" aria-hidden="true"></i>para você: 120</li><li><i class="ban-cor-na" aria-hidden="true"></i>sem ingrediente visto (só o pão): 42</li></ul>' +
+        regra + '<p class="ban-auto-texto">1 em 20 dos confirmados sozinhos também vem para você, para conferir o Farol. Em "Para conferir" ficam 120 de 181, e cada um é 1 toque: o pedido que bate vem marcado, ou a lista curta dos abertos. A parte sozinha cresce conforme os ingredientes chegam à meta.</p>' +
+        '<div class="ban-botoes">' + botao('secundario', 'Ver os confirmados sozinhos', 'data-acao="auto-ver"') + botao('fantasma', 'Desligar', 'data-acao="auto-desligar"') + '</div>';
+    } else if (sit === 'semfila') {
+      h += cab(chip('ok', 'ligado') + chip('exemplo', 'dados de exemplo'));
+      h += alerta('atencao', 'alerta', '<b>A fila do Regem não chegou na noite de 19/12.</b> Sem ela, o Farol não confirma nada sozinho: veio para você a amostra de sempre.', 'status') +
+        '<p class="ban-noite"><b>Noite de 19/12:</b> 176 lanches lidos · 0 confirmados sozinhos · 20 para você · 40 sem ingrediente visto</p>' +
+        '<span class="ban-pilha" role="img" aria-label="Noite de 19/12, dados de exemplo: de 176 lanches lidos, nenhum confirmado sozinho, 20 para você, 40 sem ingrediente visto e 116 ficaram sem conferir"><i class="ban-cor-facho" style="width:11.36%"></i><i class="ban-cor-na" style="width:22.73%"></i><i class="ban-cor-sem" style="width:65.91%"></i></span>' +
+        '<ul class="ban-legenda"><li><i class="ban-cor-facho" aria-hidden="true"></i>para você (a amostra): 20</li><li><i class="ban-cor-na" aria-hidden="true"></i>sem ingrediente visto: 40</li><li><i class="ban-cor-sem" aria-hidden="true"></i>sem conferir, como na pausa: 116</li></ul>' + regra;
+    }
+    return h + '</section>';
+  }
+  const LINHAS_AUTO = [
+    { id: 'a2122', hora: '21:22', sit: 'dois', chips: [['atencao', 'dois pedidos batem: 53 e 54']] },
+    { id: 'a2131', hora: '21:31', sit: 'nenhum', chips: [['atencao', 'nenhum pedido bate']] },
+    { id: 'a2152', hora: '21:52', sit: 'bate', chips: [['neutro', 'o Farol leu: Numero 10 (pedido 66)'], ['atencao', 'teve dúvida no passo 3']] },
+    { id: 'a2205', hora: '22:05', sit: 'bate', chips: [['neutro', 'o Farol leu: Numero 01 (pedido 71)'], ['vazado', 'conferir o Farol: 1 em 20']] },
+    { id: 'a2216', hora: '22:16', sit: 'bate', chips: [['neutro', 'o Farol leu: Numero 13 (pedido 74)'], ['atencao', 'um passo ficou sem leitura']] },
+  ];
+  const LINHAS_AMOSTRA = [
+    { id: 's2041', hora: '20:41', sit: 'semfila', chips: [['neutro', 'o Farol acha: Numero 10'], ['atencao', 'a leitura ficou entre dois nomes']] },
+    { id: 's2103', hora: '21:03', sit: 'semfila', chips: [['neutro', 'o Farol acha: Numero 08'], ['atencao', 'uma etapa ficou sem leitura']] },
+    { id: 's2126', hora: '21:26', sit: 'semfila', chips: [['neutro', 'o Farol acha: Numero 13'], ['vazado', 'diferente da ficha']] },
+  ];
+  function htmlPaginaAuto() {
+    const sit = estado.sit.auto;
+    let lista2, conta, conferidos, ajuda;
+    const vazio = (titulo, texto) => '<div class="ban-vazio"><span class="ban-vazio-icone">' + ic('relogio') + '</span><h3 class="ban-vazio-titulo">' + titulo + '</h3><p class="ban-vazio-texto">' + texto + '</p></div>';
+    if (sit === 'ligado') {
+      conta = 120; conferidos = 1207; ajuda = 'Só os lanches que o Farol não confirmou sozinho, cada um com o porquê e 1 toque. Os que ele confirmou estão em Conferidos.';
+      lista2 = htmlLinhas(LINHAS_AUTO, 'Mais 115 lanches para conferir.');
+    } else if (sit === 'semfila') {
+      conta = 20; conferidos = 1188; ajuda = 'Sem a fila do Regem, vem a amostra de sempre, primeiro onde o Farol tem mais dúvida.';
+      lista2 = htmlLinhas(LINHAS_AMOSTRA, 'Mais 17 lanches da amostra.');
+    } else if (sit === 'esperando') {
+      conta = 0; conferidos = 1188; ajuda = 'Nada para conferir ainda: a primeira noite com o treino automático ainda não acabou.';
+      lista2 = vazio('Nada para conferir ainda', 'O primeiro resumo e as primeiras dúvidas chegam depois que a loja fechar.');
+    } else {
+      conta = 0; conferidos = 1188; ajuda = 'Primeiro os lanches em que o Farol tem mais dúvida: é onde a sua conferência ensina mais.';
+      lista2 = vazio('Nada novo para conferir', 'O envio do material está pausado desde 28/11. A leitura da bancada continua; os lanches voltam quando o treino automático for ligado.');
+    }
+    return htmlPaginaLanches({ conta, conferidos, pulados: 7, ajuda, lista: lista2, antes: htmlCartaoAuto() });
+  }
+
+  // ───────────────────────── montar a tela ─────────────────────────
+  function render(op) {
+    op = op || {};
+    pararVideo();
+    document.getElementById('ban-controles').innerHTML = htmlControles();
+    const cena = document.getElementById('ban-cena');
+    const parte = estado.parte;
+    let h = '';
+    if (parte === 'notas') {
+      cena.innerHTML = '';
+      cena.appendChild(document.getElementById('ban-notas').content.cloneNode(true));
+    } else {
+      if (parte === 'conferir') {
+        const pagina = htmlPaginaLanches({ conta: 41, conferidos: 1188, pulados: 7, ajuda: 'Primeiro os lanches em que o Farol tem mais dúvida: é onde a sua conferência ensina mais.', lista: htmlLinhas(LINHAS_CONFERIR, 'Mais 37 lanches na fila.'),
+          antes: estado.avisoLista ? alerta('ok', 'certo', estado.avisoLista, 'status') : '' });
+        if (estado.sit.conferir === 'fechada') h = pagina;
+        else h = '<div class="ban-palco"><div class="ban-atras" inert>' + pagina + '</div><div class="ban-veu" aria-hidden="true"></div>' + htmlGavetaLanche() + '</div>';
+      } else if (parte === 'ingredientes') {
+        const pagina = htmlPaginaIngredientes(htmlListaIngredientes());
+        if (estado.sit.ingredientes === 'gaveta' && estado.editando) h = '<div class="ban-palco"><div class="ban-atras" inert>' + pagina + '</div><div class="ban-veu" aria-hidden="true"></div>' + htmlGavetaIngrediente() + '</div>';
+        else h = pagina;
+      } else if (parte === 'auto') {
+        h = htmlPaginaAuto();
+      }
+      cena.innerHTML = h;
+    }
+    const exp = (EXPLICA[parte] || {})[estado.sit[parte]] || '';
+    const alvoExp = document.getElementById('ban-explica');
+    if (alvoExp.textContent !== exp) alvoExp.textContent = exp;
+    if (parte === 'conferir' && estado.sit.conferir !== 'fechada') montarVideo(op.manterT);
+    if (op.foco) {
+      const el = typeof op.foco === 'string' ? document.querySelector(op.foco) : op.foco;
+      if (el) el.focus({ preventScroll: !!op.semRolar });
+    }
+  }
+
+  function prepararConferir(sit) {
+    estado.corrigindo = sit === 'corrigir';
+    estado.passoAberto = sit === 'corrigir' ? 3 : null;
+    estado.escolhido = null;
+    estado.falaGaveta = '';
+    estado.aviso = null;
+    estado.avisoLista = null;
+    if (sit !== 'fechada') {
+      estado.lanche = LANCHE_DA_SITUACAO[sit];
+      estado.leituras = clone(LANCHES[estado.lanche].passos);
+    }
+    if (sit === 'guardado') {
+      estado.aviso = { tom: 'ok', icone: 'certo', html: '<b>Guardado: Numero 08 (pedido 48).</b> O lanche das 21:14 virou exemplo inteiro: o pão e os 5 passos.' };
+    }
+  }
+  function irPara(parte, sit, op) {
+    op = op || {};
+    estado.parte = parte;
+    if (sit != null) estado.sit[parte] = sit;
+    sit = estado.sit[parte];
+    if (parte === 'conferir') prepararConferir(sit);
+    if (parte === 'ingredientes') {
+      estado.editando = sit === 'gaveta' ? 'ovo' : null;
+      estado.gravado = '';
+      estado.avisoLista = null;
+      estado.filtro = 'todos';
+    }
+    // a cor e a meta escolhidas valem em todas as partes até recarregar a página; o gancho da medida começa do padrão
+    if (op.zerar) {
+      estado.ings = clone(INGREDIENTES_DE_FABRICA);
+      estado.filtro = 'todos';
+    }
+    estado.autoplay = !!op.autoplay;
+    render(op);
+  }
+
+  // ───── as ações da conferência ─────
+  function proximoLanche(aviso) {
+    if (estado.lanche === 'l2117') {
+      estado.sit.conferir = 'fechada';
+      prepararConferir('fechada');
+      estado.avisoLista = aviso.replace(/ O lanche.*$/, '');
+      render({ foco: '#ban-linha-2114' });
+      return;
+    }
+    estado.sit.conferir = 'guardado';
+    estado.lanche = 'l2117';
+    estado.leituras = clone(LANCHES.l2117.passos);
+    estado.corrigindo = false; estado.passoAberto = null; estado.escolhido = null;
+    estado.aviso = { tom: 'ok', icone: 'certo', html: aviso };
+    estado.falaGaveta = '';
+    estado.autoplay = true;
+    render({ foco: '#ban-g-titulo' });
+  }
+  function confirmar() {
+    if (estado.parte !== 'conferir' || estado.sit.conferir === 'carregando' || estado.sit.conferir === 'fechada') return;
+    const r = resultado();
+    if (!r.semFila && !r.escolha) return;
+    const l = LANCHES[estado.lanche];
+    const nome = r.semFila ? r.palpite : textoDoProduto(r.escolha);
+    const corrigidos = estado.leituras.filter((p) => p.corrigido).length;
+    proximoLanche('<b>Guardado: ' + esc(nome) + '.</b> O lanche das ' + l.hora + ' virou exemplo inteiro: o pão e os ' + estado.leituras.length + ' passos' + (corrigidos ? ', com ' + corrigidos + (corrigidos === 1 ? ' corrigido' : ' corrigidos') : '') + '.');
+  }
+  function proximo() {
+    if (estado.parte !== 'conferir' || estado.sit.conferir === 'carregando' || estado.sit.conferir === 'fechada') return;
+    const l = LANCHES[estado.lanche];
+    proximoLanche('<b>Pulado: o lanche das ' + l.hora + '.</b> Ele foi para Pulados e volta quando você quiser.');
+  }
+  function naoLanche() {
+    const l = LANCHES[estado.lanche];
+    proximoLanche('<b>Guardado: o lanche das ' + l.hora + ' não era um lanche.</b> Fica fora da conta do lanche certo.');
+  }
+
+  // ───────────────────────── eventos ─────────────────────────
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-acao]');
+    if (!b || b.disabled || b.tagName === 'SELECT') return;
+    const a = b.dataset.acao;
+    if (a === 'parte') {
+      const p = PARTES.find((x) => x.id === b.dataset.parte);
+      irPara(p.id, null, { foco: '#ban-parte-' + p.id });
+    } else if (a === 'situacao') {
+      irPara(estado.parte, b.dataset.sit, { foco: '#ban-sit-' + b.dataset.sit });
+    } else if (a === 'tema') {
+      estado.tema = b.dataset.tema;
+      if (estado.tema === 'aparelho') document.documentElement.removeAttribute('data-tema');
+      else document.documentElement.setAttribute('data-tema', estado.tema);
+      render({ foco: '#ban-tema-' + estado.tema, manterT: true });
+    } else if (a === 'aba') {
+      const aba = b.dataset.aba;
+      if (aba === 'lanches') irPara(estado.parte === 'auto' ? 'auto' : 'conferir', estado.parte === 'auto' ? null : 'fechada', { foco: '#ban-aba-lanches' });
+      else if (aba === 'ingredientes') irPara('ingredientes', 'lista', { foco: '#ban-aba-ingredientes' });
+      else explicar('A aba "' + b.textContent.replace(/\s*\d+\s*(novo)?\s*$/, '').trim() + '" não muda e não abre neste protótipo.');
+    } else if (a === 'seg-lanches') {
+      explicar('Esta lista não muda neste protótipo: só "Para conferir" está desenhada.');
+    } else if (a === 'abrir-lanche') {
+      const parteAntes = estado.parte;
+      estado.voltarPara = parteAntes === 'conferir' ? '#' + b.id : null;
+      irPara('conferir', b.dataset.sit, { foco: '#ban-g-titulo', autoplay: true });
+    } else if (a === 'fechar-lanche') {
+      const volta = estado.voltarPara || '#ban-linha-2114';
+      estado.voltarPara = null;
+      irPara('conferir', 'fechada', { foco: volta });
+    } else if (a === 'tocar') {
+      if (estado.tocando) pararVideo(); else tocar();
+    } else if (a === 'passo-ant' || a === 'passo-prox') {
+      if (!video.lt) return;
+      const pr = video.lt.paradas;
+      const alvo = a === 'passo-prox' ? pr.find((x) => x > estado.t + 0.01) : pr.slice().reverse().find((x) => x < estado.t - 0.01);
+      irAoTempo(alvo != null ? alvo : a === 'passo-prox' ? pr[pr.length - 1] : pr[0]);
+    } else if (a === 'ir-marca') {
+      if (!video.lt) return;
+      irAoTempo(b.dataset.marca === 'pao' ? video.lt.paradas[0] : video.lt.paradas[video.lt.paradas.length - 1]);
+    } else if (a === 'passo') {
+      const k = Number(b.dataset.k);
+      if (video.lt) irAoTempo(video.lt.passos[k].chega + 0.1);
+      if (estado.corrigindo) {
+        estado.passoAberto = estado.passoAberto === k ? null : k;
+        render({ manterT: true, foco: estado.passoAberto == null ? '#ban-passo-' + k : '#ban-corrigir .ban-opcao[aria-pressed="true"]' });
+      }
+    } else if (a === 'corrigir') {
+      estado.corrigindo = !estado.corrigindo;
+      estado.passoAberto = null;
+      estado.falaGaveta = estado.corrigindo ? 'Corrigindo: toque no passo errado, no vídeo ou na fila.' : 'Fim da correção.';
+      render({ manterT: true, foco: '[data-acao="corrigir"]' });
+    } else if (a === 'escolher-ing') {
+      const k = estado.passoAberto, p = estado.leituras[k];
+      const novo = b.dataset.ing;
+      if (p.ing !== novo) {
+        const original = LANCHES[estado.lanche].passos[k].ing;
+        p.ing = novo; p.corrigido = novo !== original; p.certeza = novo === original ? LANCHES[estado.lanche].passos[k].certeza : 'alta';
+        estado.escolhido = null;
+        const r = resultado();
+        const quem = r.semFila ? '' : r.escolha ? ' Agora bate: ' + textoDoProduto(r.escolha) + '.' : r.batem.length > 1 ? ' Agora batem ' + r.batem.length + ' pedidos.' : ' Agora nenhum pedido bate.';
+        estado.falaGaveta = 'Passo ' + (k + 1) + ': ' + (novo === 'nada' ? 'não é ingrediente' : nomeMin(novo)) + '.' + quem;
+      }
+      estado.passoAberto = null;
+      render({ manterT: true, foco: '#ban-passo-' + k });
+    } else if (a === 'fechar-picker') {
+      const k = estado.passoAberto;
+      estado.passoAberto = null;
+      render({ manterT: true, foco: '#ban-passo-' + k });
+    } else if (a === 'e-este') {
+      const n = Number(b.dataset.n);
+      estado.escolhido = estado.escolhido === n ? null : n;
+      const r = resultado();
+      estado.falaGaveta = r.escolha ? 'Escolhido: ' + textoDoProduto(r.escolha) + '.' : 'Nenhum pedido escolhido.';
+      render({ manterT: true, foco: '#ban-este-' + n });
+    } else if (a === 'confirmar') {
+      confirmar();
+    } else if (a === 'proximo') {
+      proximo();
+    } else if (a === 'nao-lanche') {
+      naoLanche();
+    } else if (a === 'ingrediente') {
+      estado.editando = b.dataset.id;
+      estado.sit.ingredientes = 'gaveta';
+      estado.gravado = '';
+      estado.voltarPara = '#ban-ing-' + b.dataset.id;
+      render({ foco: '#ban-gi-titulo' });
+    } else if (a === 'fechar-ingrediente') {
+      const volta = estado.voltarPara || '#ban-ing-' + estado.editando;
+      estado.sit.ingredientes = 'lista';
+      estado.editando = null;
+      estado.voltarPara = null;
+      render({ foco: volta });
+    } else if (a === 'cor') {
+      const i = ing(estado.editando);
+      if (i.cor !== b.dataset.cor) {
+        i.cor = b.dataset.cor;
+        estado.gravado = 'Cor guardada: ' + COR[i.cor].nome + '.';
+      }
+      render({ foco: '#ban-cor-' + b.dataset.cor });
+    } else if (a === 'filtro-ing') {
+      estado.filtro = b.dataset.f;
+      render({ foco: '#ban-filtro-' + estado.filtro });
+    } else if (a === 'tentar') {
+      irPara('ingredientes', 'lista', { foco: '#ban-filtro-todos' });
+    } else if (a === 'ir-fichas') {
+      explicar('No console, leva para Fichas. Fichas não faz parte deste protótipo.');
+    } else if (a === 'auto-pergunta') {
+      irPara('auto', 'confirmar', { foco: '#ban-auto-ligar' });
+    } else if (a === 'auto-ligar') {
+      irPara('auto', 'esperando', { foco: '#ban-t-auto' });
+    } else if (a === 'auto-cancelar' || a === 'auto-desligar') {
+      irPara('auto', 'desligado', { foco: '#ban-auto-pergunta' });
+    } else if (a === 'auto-ver') {
+      explicar('No console, abre Conferidos com o filtro "confirmados sozinhos". Não faz parte deste protótipo.');
+    }
+  });
+  document.addEventListener('change', (e) => {
+    const s = e.target;
+    if (s.id === 'ban-gi-meta') {
+      const i = ing(estado.editando);
+      i.meta = Number(s.value);
+      estado.gravado = 'Meta guardada: ' + i.meta + ' exemplos.';
+      render({ foco: '#ban-gi-meta' });
+    } else if (s.id === 'ban-outro' && s.value) {
+      estado.falaGaveta = 'Escolhido pela lista: ' + s.value + '.';
+      explicar('Escolhido fora da lista do KDS: ' + s.value + '. No console, a conferência guarda esse produto.');
+    }
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'ban-tempo' && video.lt) irAoTempo(Number(e.target.value) / 10);
+  });
+  document.addEventListener('keydown', (e) => {
+    const alvo = e.target;
+    // grupo de rádio (as cores): as setas mudam a escolha
+    const radio = alvo.closest && alvo.closest('[role="radio"]');
+    if (radio) {
+      const itens = $$('[role="radio"]', radio.closest('[role="radiogroup"]'));
+      const i = itens.indexOf(radio);
+      let j = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') j = (i + 1) % itens.length;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') j = (i - 1 + itens.length) % itens.length;
+      if (e.key === 'Home') j = 0;
+      if (e.key === 'End') j = itens.length - 1;
+      if (j != null) { e.preventDefault(); itens[j].click(); return; }
+    }
+    // as abas do console: setas para os lados
+    const aba = alvo.closest && alvo.closest('[role="tab"]');
+    if (aba && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      const abas = $$('[role="tab"]', aba.parentElement);
+      const i = abas.indexOf(aba);
+      const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + abas.length) % abas.length;
+      e.preventDefault();
+      abas.forEach((x) => x.setAttribute('tabindex', '-1'));
+      abas[j].setAttribute('tabindex', '0');
+      abas[j].focus();
+      return;
+    }
+    const gaveta = document.querySelector('.ban-gaveta');
+    if (!gaveta) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      // a escolha do nome só conta na gaveta do lanche (a de outra parte pode ter ficado aberta lá)
+      if (gaveta.dataset.gaveta === 'lanche' && estado.passoAberto != null) { const k = estado.passoAberto; estado.passoAberto = null; render({ manterT: true, foco: '#ban-passo-' + k }); return; }
+      const fechar = gaveta.querySelector('[data-acao^="fechar-"]');
+      if (fechar) fechar.click();
+      return;
+    }
+    if (gaveta.dataset.gaveta !== 'lanche' || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'Enter' && !(alvo.closest && alvo.closest('button, a, input, select, textarea, [contenteditable="true"]'))) {
+      e.preventDefault(); confirmar();
+    } else if (e.key === 'ArrowRight' && !(alvo.closest && alvo.closest('button, a, input, select, textarea, [role="radio"], [role="tab"], [contenteditable="true"]'))) {
+      e.preventDefault(); proximo();
+    }
+  });
+  function explicar(texto) {
+    const el = document.getElementById('ban-explica');
+    el.textContent = texto;
+  }
+
+  // ───── para a conferência no navegador sem janela (medida) ─────
+  window.banSituacoes = () => Object.fromEntries(PARTES.map((p) => [p.id, p.situacoes.map((s) => s[0])]));
+  window.banEstado = (parte, sit) => { irPara(parte, sit || null, { zerar: true }); return document.getElementById('ban-cena').textContent.length; };
+
+  irPara('conferir', 'bate', {});
+})();
+</script>
+</body>
+</html>
