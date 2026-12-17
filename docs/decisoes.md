@@ -11178,3 +11178,23 @@ e os outros (26 falhas e 15 cancelados) são de 9 suítes que precisam do pgvect
 todos, e 8 deles falham no código de antes; as 12 mutações das regras novas (V54: a reserva sem a trava, o teto +1, a
 janela, o acerto que não zera, a vez que não volta, as réguas trocadas, o login que confere travado, o 429 no lugar do
 423) morrem todas.
+
+## 17/12/2026 · O CI com as ações presas, os segredos e os workflows conferidos e o Dependabot (CI; sem migration)
+
+**O pedido:** AG0 do plano dos agentes da DMS (A27 a A29): a mesma conferência do CI e a mesma troca de versões do
+Regem e do GoGeM.
+
+**O que muda** (`.github/workflows/ci.yml`, `.github/dependabot.yml`):
+- as 8 ações do CI presas pelo commit, com a versão no comentário (checkout 7.0.1, setup-node 7.2.0, setup-python
+  7.1.0); o token do GitHub só lê o repositório (`permissions: contents: read`) e nenhum checkout guarda a credencial;
+- o Postgres de teste preso pela impressão digital: a `1.0.0-pg17` de 08/12/2026, a mesma que a `pg17` solta apontava;
+  trocar é escolher a nova e a impressão dela;
+- job novo **"segredos e os workflows"**: o gitleaks 8.30.1 (preso pela soma) lê só os commits que o envio trouxe, e o
+  zizmor 1.30.1 (preso pela impressão digital da imagem) confere os workflows;
+- **Dependabot**, toda segunda às 06:00, só com versão publicada há 3 dias ou mais: o npm da API e o da tela, cada um
+  num grupo com a versão menor e a correção, e as ações num grupo. A versão principal não vem (plano próprio). O three,
+  o `@types/three`, o fflate e o qrcode-generator, que entraram em versão exata, ficam de fora.
+
+**O que fica igual:** os jobs da API, da tela, do agente e das imagens, com as mesmas versões do Node e do Python.
+
+**Como foi conferido:** o CI do PR, com todos os jobs nas ações presas e o job novo.
