@@ -16,6 +16,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
 import { conferirSenha, gerarHash, gerarTokenSessao } from '../senha.js';
+import {
+  REGUA_DA_ENTRADA,
+  devolverTentativa,
+  gastarTempoDeSenha,
+  reservarTentativa,
+  zerarTentativas,
+} from '../trava-da-senha.js';
 
 const COOKIE = 'farol_sessao';
 const DURACAO_HORAS = 12;
@@ -97,30 +104,51 @@ export function rotasDeSessao(app: FastifyInstance, pool: pg.Pool): void {
       });
     }
 
+    // O mesmo e-mail pode estar em mais de uma empresa: a conta escolhida é
+    // sempre a mesma (a mais antiga), para a trava contar numa conta só.
     const { rows } = await pool.query(
       `select id, tenant_id, nome, email, nivel, senha_hash, ativo
-         from usuario where lower(email) = $1`,
+         from usuario where lower(email) = $1
+        order by criado_em, id
+        limit 1`,
       [email],
     );
     const u = rows[0];
 
-    // Confere a senha MESMO quando o usuário não existe, contra um hash
-    // descartável. Sem isso, a resposta volta mais rápido para e-mail
-    // inexistente, e o tempo entrega quais e-mails existem.
-    const guardado = u?.senha_hash ?? HASH_FALSO;
-    const senhaBate = await conferirSenha(corpo.senha, guardado);
+    // A trava por conta (AG0, A21; `trava-da-senha.ts`): a vez é reservada
+    // ANTES de conferir. Travada, a senha nem é conferida — e a resposta é a
+    // MESMA da senha errada, para não dizer que travou nem que a conta existe.
+    const vez = u ? await reservarTentativa(pool, 'entrada', u.id, REGUA_DA_ENTRADA) : null;
+
+    // Sem conta ou travada, gasta o tempo de uma conferência contra um resumo
+    // descartável. Sem isso, a resposta volta mais rápido, e o tempo entrega
+    // quais e-mails existem (ou que a conta travou).
+    let senhaBate = false;
+    if (vez?.reservou) senhaBate = await conferirSenha(corpo.senha, u.senha_hash);
+    else await gastarTempoDeSenha(corpo.senha);
 
     if (!u || !senhaBate) {
-      req.log.warn({ email, existe: Boolean(u) }, 'login recusado');
+      req.log.warn(
+        {
+          email,
+          existe: Boolean(u),
+          ...(vez?.reservou ? { erradas: vez.erros, travou: vez.travou } : vez ? { travada: true } : {}),
+        },
+        'login recusado',
+      );
       return resposta.status(401).send(CREDENCIAL_INVALIDA);
     }
     if (!u.ativo) {
+      // A senha certa de uma conta desativada não abre nada, mas também não é
+      // uma errada: a vez volta, sem zerar a conta.
+      if (vez) await devolverTentativa(pool, 'entrada', u.id, vez);
       req.log.warn({ usuario: u.id }, 'login de usuário inativo');
       return resposta.status(403).send({
         erro: 'usuario_inativo',
         mensagem: 'este acesso foi desativado',
       });
     }
+    await zerarTentativas(pool, 'entrada', u.id);
 
     const token = gerarTokenSessao();
     const expira = new Date(Date.now() + DURACAO_HORAS * 3600_000);
@@ -251,9 +279,3 @@ export function rotasDeSessao(app: FastifyInstance, pool: pg.Pool): void {
     }
   });
 }
-
-// Hash de uma senha que não é de ninguém, só para o caminho de e-mail
-// inexistente custar o mesmo tempo que o de senha errada.
-const HASH_FALSO =
-  'scrypt$131072$8$1$AAAAAAAAAAAAAAAAAAAAAA==$' +
-  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';

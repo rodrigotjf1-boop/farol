@@ -34,6 +34,12 @@ import { baixarArquivo, escreverXlsx } from '@/lib/planilha';
 const MAX_DO_NOME = 40;
 const FUSO_PADRAO = 'America/Sao_Paulo';
 const mensagemDe = (e: unknown): string => (e instanceof ErroDaApi ? e.message : 'não deu certo');
+/**
+ * A recusa é da senha digitada (aparece junto do campo): a senha que não confere, e a confirmação travada por senhas
+ * erradas demais (`senha_travada`, com o prazo na frase).
+ */
+const ehDaSenha = (e: unknown): boolean =>
+  e instanceof ErroDaApi && (e.codigo === 'senha_nao_confere' || e.codigo === 'senha_travada');
 
 /** O endereço da documentação da porta, como a pessoa o lê e copia: o deste console, sem o "https://". */
 function useEnderecoDaDocumentacao(): string {
@@ -225,7 +231,7 @@ function NovoAcesso({ lojas, termo, aoFechar, aoCriar }: { lojas: AcessosDaConta
       // A lista de trás já mostra o acesso novo (sem o código, que só existe aqui).
       aoCriar();
     } catch (e) {
-      if (e instanceof ErroDaApi && e.codigo === 'senha_nao_confere') setErroDaSenha(frase(mensagemDe(e)));
+      if (ehDaSenha(e)) setErroDaSenha(frase(mensagemDe(e)));
       else if (e instanceof ErroDaApi && e.codigo === 'termo') setErroDoTermo('O termo mudou desde que esta tela abriu. Feche, abra de novo e leia a versão nova.');
       else setErro(frase(mensagemDe(e)));
     } finally {
@@ -467,7 +473,7 @@ function Renovar({ a, aoFechar, aoRenovar }: { a: AcessoDeOutroSistema; aoFechar
       setSenha('');
       aoRenovar();
     } catch (e) {
-      if (e instanceof ErroDaApi && e.codigo === 'senha_nao_confere') setErroDaSenha(frase(mensagemDe(e)));
+      if (ehDaSenha(e)) setErroDaSenha(frase(mensagemDe(e)));
       else setErro(frase(mensagemDe(e)));
     } finally {
       setRenovando(false);
