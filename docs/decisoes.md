@@ -11198,3 +11198,6 @@ Regem e do GoGeM.
 **O que fica igual:** os jobs da API, da tela, do agente e das imagens, com as mesmas versões do Node e do Python.
 
 **Como foi conferido:** o CI do PR, com todos os jobs nas ações presas e o job novo.
+
+**Depois, no mesmo dia (LIC-941):** no job do agente, o pip fica exato (26.3.1) e as dependências entram só de versão
+publicada há mais de 3 dias (`--uploaded-prior-to`, desde o pip 26.0), a mesma espera do Dependabot.
