@@ -11201,3 +11201,60 @@ Regem e do GoGeM.
 
 **Depois, no mesmo dia (LIC-941):** no job do agente, o pip fica exato (26.3.1) e as dependências entram só de versão
 publicada há mais de 3 dias (`--uploaded-prior-to`, desde o pip 26.0), a mesma espera do Dependabot.
+
+## 17/12/2026 · A bancada pintada e o treino automático pelo pedido: protótipo aprovado (docs; sem código)
+
+**O pedido:** o dono, 16 e 17/12: "cansa verificar o treinamento" (a conferência da bancada é passo a passo, uns 170
+lanches por noite) e "uma forma de auto treinar acompanhando vídeos e montagens diárias", começando pela bancada de
+montagem (canal 4). O vídeo da Kypo que ele trouxe é de outra loja e serviu só para a ideia.
+
+**O que muda:** só o protótipo `mockups/farol-bancada-pintada.html` (versão 1, aprovada pelo dono em 17/12/2026: "1
+aprovado com as decisões") e a linha dele no `mockups/README.md`. Nenhum código: as fases abaixo seguem plano →
+aprovação → código, cada uma no seu PR.
+
+**As decisões (BA-1 a BA-10, as recomendadas):**
+- **BA-1** a conferência vale pelo lanche inteiro: um toque ("Certo", Enter) confirma o lanche, o pão e todos os passos;
+  "Corrigir" abre só o passo errado;
+- **BA-2** o vídeo é o folhear dos recortes dos passos que já sobem, cada um com a caixa na cor do ingrediente; nada
+  novo sai da loja; falta quando os recortes saem, 30 dias depois da conferência;
+- **BA-3** a cor nasce de uma paleta fixa de 12, na ordem do cadastro, com a etiqueta a 4,6:1 ou mais nos dois temas;
+  muda na gaveta do ingrediente; pode repetir, com aviso;
+- **BA-4** a meta: 100 exemplos e 9 em 10 nos últimos 50; na meta, o Farol para de perguntar e confere 1 em 20; muda
+  por ingrediente;
+- **BA-5** o treino automático confirma sozinho quando o que o Farol viu cabe em UM só lanche aberto no KDS (a ficha que
+  o Regem liga ao item, com os adicionais pedidos), viu ao menos 40% dos ingredientes da ficha e não teve dúvida em
+  nenhum passo; o pedido que nunca saiu deixa de contar 60 min depois de entrar; 1 em 20 dos confirmados vem para
+  conferir; nasce desligado e o dono liga;
+- **BA-6** a pausa do material (`FAROL_CONFERENCIA_POR_NOITE=0`, desde 28/11) continua até o treino automático ser
+  ligado;
+- **BA-7** o pão segue pela ficha do lanche que bateu, não pela imagem;
+- **BA-8** a nuvem do Farol lê a fila do Regem (`GET /integracao/producao`) de 30 em 30 s com a loja aberta e guarda cada
+  pedido (itens, retiradas, adicionais, entrou e saiu), sem dado de cliente, por 30 dias: 1 migration e uma rotina;
+- **BA-9** (decidida pelo dono) sem noites em sombra: ligado, já confirma sozinho na primeira noite ("já fizemos uma
+  base boa");
+- **BA-10** (do dono) três famílias têm a mesma lista de ingredientes e só a quantidade de carne as separa: Numero 10,
+  01 e 11 (1, 2 e 4 carnes de 56 g), Numero 14 e 09 (1 e 3) e Numero 03 e 05 (carne de 120 g). Com dois da família
+  abertos, nunca confirma sozinho: 1 toque entre eles, o provável marcado pela contagem das fatias de queijo.
+
+**Os números de 16/12** (prova no computador do escritório, os passos guardados na loja × a fila do Regem e as fichas):
+181 leituras para 126 lanches pedidos (82 de 90 pedidos com lanche); com a BA-5, 19 confirmariam sozinhos (10% a 15%),
+sem nenhum além do pedido; 42 sem ingrediente visto; 21% a 33% sem lanche aberto que bata (carne de 56 g em 7, ovo em 6,
+cheddar em 5); em 24, dois da mesma família batiam. A carne de 56 g chegou uma vez só em 32 das 58 leituras que a viram.
+
+**O que se achou da leitura:** a carne vem empilhada do conservador (duas de uma vez; o colaborador levanta a de cima e
+põe o queijo sobre cada uma — o dono, 17/12), e o Numero 11 parece o Numero 01. É o caso mais visível de um limite
+geral: `bancada_ao_vivo.py` olha 1 quadro por segundo (`A_CADA_S = 1.0`) e `passos_do_lanche.py` só grava um passo com a
+camada parada em 2 quadros seguidos, uns 2 s; a camada coberta antes disso não vira passo. A fonte RTSP já decodifica
+todos os quadros; cada quadro lido leva de 0,19 a 0,37 s no computador da loja (16/12). O dono viu ainda a sujeira no
+inox e o papel laminado lidos como ingrediente.
+
+**As fases:** B0 (ler 5 quadros por segundo dentro da janela de cada pão, só a conta da cor; o passo só dentro do disco;
+"não é ingrediente" com inox, sujeira e papel laminado; medir antes com um trecho gravado do canal 4), B1 (o console: a
+gaveta com o vídeo pintado, as cores, o painel do KDS e a conferência do lanche inteiro; a fila guardada da BA-8, 1
+migration), B2 (a cor e a meta do ingrediente: 1 migration), B3 (o treino automático na loja, pacote novo) e B4
+(seguir o lanche com uma visão aberta da bancada; a câmera fica em aberto — o dono pensa no próprio canal 4, com corte e
+melhoria da imagem).
+
+**Como foi conferido:** o protótipo num Chrome sem janela, 30 situações × 16 larguras × 2 temas com o movimento parado
+(960 medidas, nenhuma rolagem para o lado, texto cortado ou contraste abaixo de 4,5:1; o pior, 4,53:1) e o roteiro de
+cliques e teclado, 37 de 37. Nenhuma imagem da loja no protótipo: a bancada é desenhada.
