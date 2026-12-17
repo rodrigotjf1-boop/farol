@@ -11148,3 +11148,33 @@ número no endereço, e sem a chave a página de 01/10); o Regem que não reconh
 com outro ou com barra no fim (inválida e gasta); de ponta a ponta (a ligação cifrada, a troca sem segredo, a leitura
 pela ligação); a loja que era pela chave; de quem é a recusa. Os testes com banco rodam no CI (aqui não há pgvector);
 a suíte sem banco, 928 verdes; build da API verde.
+
+## 16/12/2026 · A trava por conta das senhas (API + console; migration 064)
+
+**O pedido:** AG0 do plano dos agentes da DMS (A21): toda porta que confere senha com a trava por conta, na régua
+comum da família de produtos DMS (a mesma do Regem e do RegemCast).
+
+**O que muda** (`api/src/trava-da-senha.ts`, `api/src/rotas/sessao.ts`, `api/src/rotas/acessos.ts`, migration 064):
+- as senhas erradas passam a contar por CONTA, numa tabela (`senha_tentativa`: a porta, a conta, quantas erradas, a
+  última e até quando trava), e a vez de conferir é reservada ANTES da conferência, na mesma instrução que confere o
+  teto: pedidos ao mesmo tempo numa conta no limite fazem uma conferência só;
+- **a entrada** (`POST /v1/sessao`): 10 erradas seguidas travam a conta por 15 minutos. Travada, a senha nem é
+  conferida (a resposta gasta o mesmo tempo) e a recusa é a de sempre, a mesma da senha errada e do e-mail que não
+  existe; o acerto zera. O mesmo e-mail em duas empresas entra sempre na conta mais antiga (antes, numa qualquer), e
+  é nela que as erradas contam;
+- **a confirmação com senha dentro da sessão** (criar e renovar o acesso de outro sistema, em Conexões): 5 erradas em
+  15 minutos travam 15 minutos, contadas em quem pede. A 5ª errada já diz que travou; travada, `423 senha_travada`
+  com o prazo (`ate`). A conta passa da memória da API para o banco: vale para todos os processos e continua depois
+  de um deploy. Como a vez é reservada antes da resposta, confirmações AO MESMO TEMPO na mesma conta contam até a
+  resposta: cinco juntas travam, mesmo certas — a tela cria e renova uma de cada vez;
+- o console mostra a frase da trava no mesmo lugar da senha errada (`web/componentes/conexoes/outro-sistema.tsx`).
+
+**O que fica igual:** as mensagens de fora, o cookie da sessão e as outras rotas; a migration é aplicada na subida da
+API, como as outras.
+
+**Como foi conferido:** o build da API e o da tela; a suíte da API contra um Postgres local — 1792 testes, 1750 passam
+e os outros (26 falhas e 15 cancelados) são de 9 suítes que precisam do pgvector, que o banco local não tem (`type
+"vector" does not exist`), e falham igual com o código de antes; os 46 testes da trava e das rotas de acesso passam
+todos, e 8 deles falham no código de antes; as 12 mutações das regras novas (V54: a reserva sem a trava, o teto +1, a
+janela, o acerto que não zera, a vez que não volta, as réguas trocadas, o login que confere travado, o 429 no lugar do
+423) morrem todas.

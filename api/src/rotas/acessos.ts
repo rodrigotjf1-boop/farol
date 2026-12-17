@@ -69,6 +69,13 @@ import { responderNaPorta } from '../porta-problema.js';
 import { ehDiretoria, exigirDiretoria, podeConfigurar } from '../rbac.js';
 import { conferirSenha } from '../senha.js';
 import { TERMO_DO_ACESSO } from '../termo-do-acesso.js';
+import {
+  REGUA_DA_CONFIRMACAO,
+  gastarTempoDeSenha,
+  recusaDaConfirmacaoTravada,
+  reservarTentativa,
+  zerarTentativas,
+} from '../trava-da-senha.js';
 import { sessaoDe, type Sessao } from './sessao.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -112,35 +119,6 @@ export type UltimoEnvio = {
   soltos: Envio['soltos'];
   problemas: number;
 };
-
-/**
- * Senhas ERRADAS na confirmação (criar e renovar), por pessoa, a cada 15 minutos. Só o erro conta: quem confirma certo
- * nunca é barrado; quem tem uma sessão roubada e tenta adivinhar a senha para no 11º palpite, até a janela passar.
- */
-export const ERROS_DE_SENHA_POR_15_MIN = 10;
-const JANELA_DOS_ERROS_MS = 15 * 60_000;
-
-/** Os erros de senha de cada pessoa na janela de agora. Vale por processo, como os limites da porta. */
-function contadorDeErros(agora: () => number = Date.now) {
-  const erros = new Map<string, { inicio: number; n: number }>();
-  const daJanela = (id: string) => {
-    const e = erros.get(id);
-    return e && agora() - e.inicio < JANELA_DOS_ERROS_MS ? e : null;
-  };
-  return {
-    /** Segundos até poder tentar de novo; nulo = pode tentar agora. */
-    bloqueado(id: string): number | null {
-      const e = daJanela(id);
-      return e && e.n >= ERROS_DE_SENHA_POR_15_MIN ? Math.max(1, Math.ceil((e.inicio + JANELA_DOS_ERROS_MS - agora()) / 1000)) : null;
-    },
-    anotar(id: string): void {
-      const e = daJanela(id);
-      if (e) e.n += 1;
-      else erros.set(id, { inicio: agora(), n: 1 });
-      if (erros.size > 10_000) for (const [k, v] of erros) if (agora() - v.inicio >= JANELA_DOS_ERROS_MS) erros.delete(k);
-    },
-  };
-}
 
 /** Em que pé está um acesso que vale: a tela diz isso em cada linha, e a porta recusa o vencido e o suspenso. */
 export type SituacaoDoAcesso = 'valendo' | 'vence' | 'vencido' | 'suspenso';
@@ -195,8 +173,6 @@ export function rotasDeAcessos(app: FastifyInstance, pool: pg.Pool): void {
     validacao: { doAcesso: validacoes, daConta: null, porAcesso: `${LIMITE_DE_VALIDACOES_POR_HORA} conferências por hora`, porConta: '' },
   } as const;
 
-  const errosDeSenha = contadorDeErros();
-
   async function quem(req: FastifyRequest, resposta: FastifyReply): Promise<Sessao | null> {
     const s = await sessaoDe(pool, req);
     if (!s) {
@@ -209,27 +185,36 @@ export function rotasDeAcessos(app: FastifyInstance, pool: pg.Pool): void {
   /**
    * Quem cria ou renova confirma a própria senha: é a pessoa, e não alguém com o console dela aberto. A senha errada é
    * 403, não 401 — a sessão continua valendo, e o console não manda ninguém para a tela de entrar.
+   *
+   * A trava por conta (AG0, A21; `trava-da-senha.ts`), contada em quem pede: 5 erradas em 15 minutos travam a
+   * confirmação por 15 minutos — quem tem uma sessão roubada e tenta adivinhar a senha para no 5º palpite. A vez é
+   * reservada ANTES de conferir (no pool, fora das transações das rotas); a certa zera. Travada, a senha nem é
+   * conferida: 423 com o código `senha_travada` e o prazo — nem 429 nem 401.
    */
   async function senhaConfere(req: FastifyRequest, resposta: FastifyReply, s: Sessao, senha: unknown): Promise<boolean> {
     if (typeof senha !== 'string' || senha.length === 0) {
       resposta.status(422).send({ erro: 'validacao', mensagem: 'digite a sua senha para confirmar' });
       return false;
     }
-    const espera = errosDeSenha.bloqueado(s.usuarioId);
-    if (espera !== null) {
-      resposta
-        .status(429)
-        .header('retry-after', String(espera))
-        .send({ erro: 'devagar', mensagem: `senha errada vezes demais. Tente de novo em ${espera} s` });
+    const vez = await reservarTentativa(pool, 'confirmacao', s.usuarioId, REGUA_DA_CONFIRMACAO);
+    if (!vez.reservou) {
+      await gastarTempoDeSenha(senha);
+      req.log.warn({ usuario: s.usuarioId }, 'porta: a confirmação com senha está travada');
+      resposta.status(423).send(recusaDaConfirmacaoTravada(vez.travadaAte));
       return false;
     }
     const { rows } = await pool.query<{ senha_hash: string }>('select senha_hash from usuario where id = $1', [s.usuarioId]);
     if (!rows[0] || !(await conferirSenha(senha, rows[0].senha_hash))) {
-      errosDeSenha.anotar(s.usuarioId);
-      req.log.warn({ usuario: s.usuarioId }, 'porta: a senha não conferiu');
-      resposta.status(403).send({ erro: 'senha_nao_confere', mensagem: 'a senha não confere. Tente de novo' });
+      req.log.warn({ usuario: s.usuarioId, erradas: vez.erros, travou: vez.travou }, 'porta: a senha não conferiu');
+      resposta.status(403).send({
+        erro: 'senha_nao_confere',
+        mensagem: vez.travou
+          ? `a senha não confere. Foram ${vez.erros} erradas: a confirmação com senha fica travada por ${REGUA_DA_CONFIRMACAO.minutos} minutos`
+          : 'a senha não confere. Tente de novo',
+      });
       return false;
     }
+    await zerarTentativas(pool, 'confirmacao', s.usuarioId);
     return true;
   }
 

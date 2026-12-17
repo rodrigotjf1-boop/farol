@@ -92,6 +92,10 @@ describe('a porta para outro sistema: as rotas', { skip: !URL_DO_BANCO && 'sem D
     const bruto = login.headers['set-cookie'];
     return (Array.isArray(bruto) ? bruto[0]! : String(bruto)).split(';')[0]!;
   }
+  /** O id da conta criada por `criarUsuario` com este apelido. */
+  async function idDe(apelido: string): Promise<string> {
+    return (await pool.query<{ id: string }>('select id from usuario where email = $1', [`${apelido}-${marca}@e.com`])).rows[0]!.id;
+  }
   async function criarLoja(nome: string, conta: object) {
     const r = await app.inject({ method: 'POST', url: '/v1/distribuicao/lojas', headers: { 'x-farol-admin': ADMIN }, payload: { ...conta, loja: { nome }, setores: [{ nome: 'Cozinha' }] } });
     assert.equal(r.statusCode, 201, r.body);
@@ -140,6 +144,8 @@ describe('a porta para outro sistema: as rotas', { skip: !URL_DO_BANCO && 'sem D
     await pool.query('delete from acesso_externo where tenant_id = any($1::uuid[])', [contas()]);
     await pool.query('delete from regem_loja where tenant_id = any($1::uuid[])', [contas()]);
     await pool.query('delete from regem_pedido where tenant_id = any($1::uuid[])', [contas()]);
+    // A trava das senhas fica no banco (AG0, A21): cada teste começa com as contas deste arquivo sem erradas.
+    await pool.query('delete from senha_tentativa t using usuario u where u.id = t.usuario_id and u.tenant_id = any($1::uuid[])', [contas()]);
   });
 
   // ───────────────────────── os atalhos ─────────────────────────
@@ -408,7 +414,11 @@ describe('a porta para outro sistema: as rotas', { skip: !URL_DO_BANCO && 'sem D
     const lojas = [conta.lojaId];
     for (let n = 2; n <= 6; n += 1) lojas.push((await criarLoja(`Loja L${n}`, { tenantId: conta.tenantId })).lojaId);
     const dono = await criarUsuario(conta.tenantId, 'dono-limite', 'presidente');
-    const [a, b, c, d, e, f] = await Promise.all(lojas.map(async (l, i) => (await acessoDe(l, `PDV ${i + 1}`, dono)).codigo));
+    // Um de cada vez, como a tela cria: a confirmação com senha reserva a vez ANTES de conferir (AG0, A21), e seis
+    // confirmações ao mesmo tempo na mesma conta passam do teto de 5 da trava — a sexta seria recusada mesmo certa.
+    const codigos: string[] = [];
+    for (const [i, l] of lojas.entries()) codigos.push((await acessoDe(l, `PDV ${i + 1}`, dono)).codigo);
+    const [a, b, c, d, e, f] = codigos;
     const outro = criarApp(pool, { logger: false, regem: cfg });
     await outro.ready();
     const ler = (c: string) => outro.inject({ method: 'GET', url: '/v1/integracao/fichas', headers: { authorization: `Bearer ${c}` } });
@@ -820,7 +830,8 @@ describe('a porta para outro sistema: as rotas', { skip: !URL_DO_BANCO && 'sem D
     assert.deepEqual([(await naLista(r.json().id)).situacao, (await listar(minha.dono)).json().teto.ativos], ['valendo', 1]);
   });
 
-  it('só a senha errada conta: na 11ª errada a confirmação para (429 com Retry-After) — até a certa espera; a certa e o termo errado não gastam tentativa', async () => {
+  it('só a senha errada conta: na 5ª errada em 15 minutos a confirmação trava 15 minutos (423 `senha_travada`, com o prazo) — até a certa espera, em qualquer cópia da API; a certa e o termo errado não gastam tentativa', async () => {
+    // A trava fica no banco (AG0, A21): as erradas numa cópia da API valem na outra.
     const outro = criarApp(pool, { logger: false, regem: cfg });
     await outro.ready();
     try {
@@ -828,19 +839,49 @@ describe('a porta para outro sistema: as rotas', { skip: !URL_DO_BANCO && 'sem D
       for (let n = 1; n <= 15; n += 1) assert.equal((await renovar(minha.dono, randomUUID(), SENHA, outro)).statusCode, 404, `certa ${n}`);
       // o termo errado para antes da senha — não conta, mesmo com a senha errada
       for (let n = 1; n <= 5; n += 1) assert.equal((await criar(minha.dono, { nome: 'PDV', lojaId: minha.centro, termoVersao: '0', senha: 'errada' }, outro)).statusCode, 422, `termo ${n}`);
-      for (let n = 1; n <= 10; n += 1) assert.equal((await renovar(minha.dono, randomUUID(), 'errada', outro)).statusCode, 403, `errada ${n}`);
-      for (const senha of ['errada', SENHA]) {
-        const r = await renovar(minha.dono, randomUUID(), senha, outro);
-        const espera = Number(r.headers['retry-after']);
-        assert.deepEqual([r.statusCode, r.json().erro], [429, 'devagar'], senha);
-        assert.ok(espera > 870 && espera <= 900, `Retry-After ${String(r.headers['retry-after'])}`);
-        assert.match(r.json().mensagem, new RegExp(`em ${espera} s$`));
+      for (let n = 1; n <= 4; n += 1) {
+        const r = await renovar(minha.dono, randomUUID(), 'errada', outro);
+        assert.deepEqual([r.statusCode, r.json()], [403, { erro: 'senha_nao_confere', mensagem: 'a senha não confere. Tente de novo' }], `errada ${n}`);
       }
+      const quinta = await renovar(minha.dono, randomUUID(), 'errada', outro);
+      assert.deepEqual([quinta.statusCode, quinta.json()], [
+        403,
+        { erro: 'senha_nao_confere', mensagem: 'a senha não confere. Foram 5 erradas: a confirmação com senha fica travada por 15 minutos' },
+      ]);
+      for (const [senha, a] of [['errada', app], [SENHA, app], [SENHA, outro]] as const) {
+        const r = await renovar(minha.dono, randomUUID(), senha, a);
+        const j = r.json();
+        assert.deepEqual([r.statusCode, j.erro], [423, 'senha_travada'], senha);
+        assert.equal(r.headers['retry-after'], undefined, 'não é limite de chamadas');
+        assert.match(j.mensagem, /^senha errada vezes demais: a confirmação com senha fica travada por (14|15) minutos$/);
+        const falta = Date.parse(j.ate) - Date.now();
+        assert.ok(falta > 14 * 60_000 && falta <= 15 * 60_000 + 5_000, `a trava vai até ${String(j.ate)}`);
+      }
+      // travada, criar também espera (a mesma conta, a mesma porta)
+      assert.equal((await criar(minha.dono, { nome: 'PDV', lojaId: minha.centro })).statusCode, 423);
+      assert.equal((await listar(minha.dono)).json().acessos.length, 0, 'nada foi criado');
       // a outra pessoa não sentiu nada
       assert.equal((await renovar(vizinha.dono, randomUUID(), SENHA, outro)).statusCode, 404);
     } finally {
       await outro.close();
     }
+  });
+
+  it('a janela da confirmação: a errada que passou de 15 minutos não conta mais, e passada a trava a conta recomeça', async () => {
+    const dono = await idDe('dono');
+    for (let n = 1; n <= 4; n += 1) assert.equal((await renovar(minha.dono, randomUUID(), 'errada')).statusCode, 403, `errada ${n}`);
+    // a última errada há 16 minutos: a próxima é a 1ª de novo
+    await pool.query(`update senha_tentativa set ultimo_erro_em = now() - interval '16 minutes' where porta = 'confirmacao' and usuario_id = $1`, [dono]);
+    assert.equal((await renovar(minha.dono, randomUUID(), 'errada')).statusCode, 403);
+    assert.equal((await pool.query(`select erros from senha_tentativa where porta = 'confirmacao' and usuario_id = $1`, [dono])).rows[0].erros, 1);
+    // travada e vencida: a conta recomeça, e a certa passa e zera
+    await pool.query(
+      `update senha_tentativa set erros = 5, travada_ate = now() - interval '1 minute', ultimo_erro_em = now() - interval '16 minutes'
+        where porta = 'confirmacao' and usuario_id = $1`,
+      [dono],
+    );
+    assert.equal((await renovar(minha.dono, randomUUID(), SENHA)).statusCode, 404, 'passa da senha e para no "não existe"');
+    assert.equal((await pool.query(`select count(*)::int as n from senha_tentativa where porta = 'confirmacao' and usuario_id = $1`, [dono])).rows[0].n, 0);
   });
 
   it('sem teto por conta (decisão do dono, 15/10/2026): uma rede com 11 lojas liga as 11 — o limite é um acesso por loja, e duas pessoas ao mesmo tempo na mesma loja não passam juntas', async () => {
