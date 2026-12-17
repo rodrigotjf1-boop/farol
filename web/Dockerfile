@@ -14,7 +14,9 @@
 # ---- build ----
 FROM node:24.24.0-alpine AS build
 WORKDIR /app
-COPY web/package*.json ./
+# O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
+# de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
+COPY web/package*.json web/.npmrc ./
 RUN npm ci
 COPY web/ ./
 # A URL da API entra no build? NÃO. Ela é lida em tempo de execução pelo

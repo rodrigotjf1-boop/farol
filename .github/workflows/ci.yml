@@ -7,6 +7,14 @@ on:
 
 # O token do GitHub em cada job só lê o repositório, e nenhum checkout guarda a credencial no .git do executor (AG0,
 # A27: o zizmor confere). As ações vêm presas pelo commit, com a versão no comentário; o Dependabot as atualiza (A28).
+#
+# O primeiro passo de cada job é o harden-runner (AG0, A30), que anota cada conexão que o executor abre
+# (egress-policy: audit = só anota, não barra). Nos jobs que instalam do npm (api e web), as peças vêm pelo Secure
+# Registry dele: versão publicada há menos de 3 dias (o mesmo prazo do Dependabot e do .npmrc de cada projeto) e peça
+# conhecida como comprometida não são entregues, e o npm ci para. Por isso o setup-node vai sem o cache do npm: a peça
+# que viesse do cache não passaria pelo registro. A política das peças em si (script de instalação só o revisado no
+# "allowScripts" do package.json, nada de git nem de endereço solto) mora no api/.npmrc e no web/.npmrc (A45): peça
+# nova com script de instalação e sem decisão para o npm ci, aqui e na montagem das imagens.
 permissions:
   contents: read
 
@@ -41,6 +49,13 @@ jobs:
       DATABASE_URL: postgres://farol:farol@localhost:5432/farol
 
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -49,8 +64,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-          cache: npm
-          cache-dependency-path: api/package-lock.json
+          package-manager-cache: false
       - run: test "$(node -v)" = "v24.24.0" && node -v
       - run: npm ci
       - run: npm run build
@@ -69,14 +83,20 @@ jobs:
       run:
         working-directory: web
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - run: test "$(node -v)" = "v24.24.0" && node -v
       - run: npm ci
       # `next build` ja roda o TypeScript e o lint: build verde significa
@@ -90,6 +110,9 @@ jobs:
       run:
         working-directory: agent
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -113,6 +136,9 @@ jobs:
     name: imagem docker
     runs-on: ubuntu-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -140,6 +166,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

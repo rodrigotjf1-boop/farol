@@ -35,5 +35,8 @@
     "next": {
       "postcss": "$postcss"
     }
+  },
+  "allowScripts": {
+    "fsevents": false
   }
 }
