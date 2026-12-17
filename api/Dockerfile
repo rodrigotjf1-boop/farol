@@ -16,7 +16,9 @@
 # ---- build ----
 FROM node:24.24.0-alpine AS build
 WORKDIR /app
-COPY api/package*.json ./
+# O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
+# de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
+COPY api/package*.json api/.npmrc ./
 RUN npm ci
 COPY api/tsconfig.json ./
 COPY api/src ./src
@@ -26,7 +28,7 @@ RUN npm run build
 FROM node:24.24.0-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY api/package*.json ./
+COPY api/package*.json api/.npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 
