@@ -13,7 +13,10 @@ aos 10–11 s e um ingrediente que fica depois; empurrado aos 30 s; e uma bandej
 - dois canais não se misturam;
 - quais canais ligam (`FAROL_BANCADA_AO_VIVO`), a loja aberta (com a folga depois de fechar), a limpeza do disco;
 - o serviço: as peças da configuração em disco, o motivo de não ler dito uma vez, a leitura que recomeça quando a área
-  muda e para quando a loja fecha, o defeito num quadro que não para a leitura — e o agente, que só liga com a variável.
+  muda e para quando a loja fecha, o defeito num quadro que não para a leitura — e o agente, que só liga com a variável;
+- os QUADROS LEVES (`FAROL_BANCADA_PASSOS_POR_S`, 17/12/2026): os do meio de cada segundo vão para a pasta deles (fora da
+  noite guardada), só com lanche na bancada; ficam enquanto o lugar espera a volta do movido e enquanto os passos dele são
+  lidos, e saem depois; abaixo da folga do disco nenhum entra (ERR-156); os passos os leem; só ligam com os passos.
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -621,6 +626,19 @@ def test_o_servico_passa_a_janela_que_segue_a_leitura_do_canal(tmp_path, segue):
     sv.s.fechar(sv.c, "o agente parou")
 
 
+@pytest.mark.parametrize("pao, passagem", [(True, False), (False, True), (False, False)])
+def test_o_servico_passa_a_regua_do_pao_e_a_passagem_pelo_juiz_a_leitura_do_canal(tmp_path, pao, passagem):
+    sv = Servico(em_disco(tmp_path), FluxoDeMentira(cena()[:10]), guardar_quadros=True, passos=True,
+                 so_dentro_do_pao=pao, passagem_pelo_juiz=passagem)
+    sv.passos(3)
+    assert sv.c.leitura is not None
+    p = sv.c.leitura._parametros_dos_passos
+    assert p.dentro_do_pao == (bav.DENTRO_DO_PAO if pao else 0.0)
+    assert p.passagem_nota == (bav.PASSAGEM_NOTA if passagem else 0.0)
+    assert (p.segue, p.sem_fantasma) == (False, False), "uma chave não liga a outra"
+    sv.s.fechar(sv.c, "o agente parou")
+
+
 @pytest.mark.parametrize("sem", [True, False])
 def test_o_servico_passa_a_regua_das_fantasmas_a_leitura_do_canal(tmp_path, sem):
     sv = Servico(em_disco(tmp_path), FluxoDeMentira(cena()[:10]), guardar_quadros=True, passos=True, sem_fantasma=sem)
@@ -749,11 +767,12 @@ class _BancadaDeMentira:
     vistos: list[str] = []
 
     def __init__(self, caminho_config, canais, *, guardar_quadros=False, passos=False, juiz_de=None, janela_segue=False,
-                 sem_fantasma=False):
+                 sem_fantasma=False, passos_por_s=1, so_dentro_do_pao=False, passagem_pelo_juiz=False):
         _BancadaDeMentira.vistos.append(
             f"criada:{Path(caminho_config).name}:{canais}:guardar={guardar_quadros}" + (":passos" if passos else "")
             + (":juiz" if juiz_de is not None else "") + (":segue" if janela_segue else "")
-            + (":sem_fantasma" if sem_fantasma else ""),
+            + (":sem_fantasma" if sem_fantasma else "") + (f":{passos_por_s}_por_s" if passos_por_s > 1 else "")
+            + (":so_dentro" if so_dentro_do_pao else "") + (":passagem_juiz" if passagem_pelo_juiz else ""),
         )
 
     def iniciar(self):
@@ -800,6 +819,9 @@ def test_o_agente_so_liga_a_bancada_ao_vivo_com_a_variavel(
     monkeypatch.delenv(bav.JANELA_SEGUE, raising=False)
     monkeypatch.delenv(bav.SEM_FANTASMA, raising=False)
     monkeypatch.delenv(bav.NADA_NO_JUIZ, raising=False)
+    monkeypatch.delenv(bav.PASSOS_POR_S, raising=False)
+    monkeypatch.delenv(bav.SO_DENTRO_DO_PAO, raising=False)
+    monkeypatch.delenv(bav.PASSAGEM_PELO_JUIZ, raising=False)
     for nome, v in ((bav.VARIAVEL, valor), (bav.GUARDAR, guardar), (bav.PASSOS, passos), (bav.INGREDIENTES, ingredientes)):
         if v is None:
             monkeypatch.delenv(nome, raising=False)
@@ -851,12 +873,20 @@ def test_com_os_passos_ligados_o_lanche_ganha_a_pasta_dos_passos(tmp_path):
     # das fantasmas, nenhuma lista de fantasmas
     assert all(isinstance(m["pao"], float) and m["pao"] > 0 and m["pao"] == round(m["pao"], 1) for m in lido["metades"])
     assert "fantasmas" not in lido
+    # sem a régua do pão, nada fica de fora por ele; sem o juiz, nenhuma passagem desfeita
+    assert "foraDoPao" not in lido and "foraDoPao" not in p and "passagensDesfeitas" not in p
+    assert not any("passagemDesfeita" in s for s in lido["passos"])
     chegou = [s for s in lido["passos"] if s["tipo"] == "passo"]
+    # o quanto caiu dentro do pão e onde o encaixe coube vão em todo passo que chegou (para medir as réguas)
+    assert all(0.0 <= s["dentro"] <= 1.0 and len(s["encaixe"]) == 2 for s in chegou)
+    assert all("encaixe" not in s for s in lido["passos"] if s["tipo"] == "comeco")
     assert {s["metade"] for s in chegou if 40 <= (sem_fuso(s["hora"]) - T0).total_seconds() <= 43} == {1, 2}, (
         "o que cobriu as duas metades aos 40 s é um passo em cada uma"
     )
     for s in lido["passos"]:
         assert s["recorte"] and (le.pasta / p["pasta"] / s["recorte"]).is_file()
+        # sem os quadros leves, o nome de sempre (sem o milésimo)
+        assert re.fullmatch(r"\d{2}h\d{2}m\d{2}-m\d-[a-z]+\.jpg", s["recorte"]), s["recorte"]
     assert any(s["contorno"] for s in chegou), "o contorno do que chegou vai junto, para a conferência desenhar"
     resumo = [e for e in eventos if e["evento"] == "resumo"][-1]
     assert (resumo["passos"], resumo["errosPassos"]) == (1, 0)
@@ -911,6 +941,10 @@ def test_a_chave_dos_passos(valor, liga):
     assert bav.JANELA_SEGUE == "FAROL_BANCADA_JANELA_SEGUE"
     assert bav.sem_fantasma_ligada(valor) is liga
     assert bav.SEM_FANTASMA == "FAROL_BANCADA_SEM_FANTASMA"
+    assert bav.so_dentro_do_pao_ligado(valor) is liga
+    assert (bav.SO_DENTRO_DO_PAO, bav.DENTRO_DO_PAO) == ("FAROL_BANCADA_SO_DENTRO_DO_PAO", 0.4)
+    assert bav.passagem_pelo_juiz_ligada(valor) is liga
+    assert (bav.PASSAGEM_PELO_JUIZ, bav.PASSAGEM_NOTA) == ("FAROL_BANCADA_PASSAGEM_PELO_JUIZ", 0.65)
 
 
 @pytest.mark.parametrize("guardar, passos, sem", [("1", "1", True), ("1", None, False), (None, "1", False)])
@@ -937,6 +971,50 @@ def test_o_agente_liga_a_regua_das_fantasmas_so_com_os_passos(tmp_path, monkeypa
     assert (":sem_fantasma" in _BancadaDeMentira.vistos[0]) is sem
     assert ":segue" not in _BancadaDeMentira.vistos[0], "uma chave não liga a outra"
     assert ("SEM AS METADES FANTASMAS (FAROL_BANCADA_SEM_FANTASMA)" in capsys.readouterr().out) is sem
+
+
+@pytest.mark.parametrize(
+    "guardar, passos, ingredientes, pao, passagem",
+    [
+        ("1", "1", "1", True, True),
+        # sem o juiz de ingrediente, a passagem pelo juiz não liga; a régua do pão, sim (ela é só dos passos)
+        ("1", "1", None, True, False),
+        # sem os passos, ou sem os quadros guardados, nenhuma das duas
+        ("1", None, "1", False, False),
+        (None, "1", "1", False, False),
+    ],
+)
+def test_o_agente_liga_a_regua_do_pao_com_os_passos_e_a_passagem_so_com_o_juiz(
+    tmp_path, monkeypatch, capsys, guardar, passos, ingredientes, pao, passagem,
+):
+    from farol_agent import base_da_loja, nuvem
+
+    _BancadaDeMentira.vistos.clear()
+    monkeypatch.setenv("FAROL_AGENTE_TOKEN", "token-de-teste")
+    monkeypatch.setenv(bav.VARIAVEL, "4")
+    monkeypatch.setenv(bav.SO_DENTRO_DO_PAO, "1")
+    monkeypatch.setenv(bav.PASSAGEM_PELO_JUIZ, "1")
+    for nome in (bav.JANELA_SEGUE, bav.SEM_FANTASMA, bav.NADA_NO_JUIZ, bav.PASSOS_POR_S):
+        monkeypatch.delenv(nome, raising=False)
+    for nome, v in ((bav.GUARDAR, guardar), (bav.PASSOS, passos), (bav.INGREDIENTES, ingredientes)):
+        if v is None:
+            monkeypatch.delenv(nome, raising=False)
+        else:
+            monkeypatch.setenv(nome, v)
+    monkeypatch.setattr(nuvem, "ClienteNuvem", _ClienteDeMentira)
+    monkeypatch.setattr(bav, "BancadaAoVivo", _BancadaDeMentira)
+    monkeypatch.setattr(base_da_loja, "BaseEmFundo", _BaseEmFundoDeMentira)
+    monkeypatch.setattr(treino_servico, "TreinoEmFundo", lambda *a, **k: None)
+    argv = ["servir", "--nuvem", "https://api.exemplo", "--config", str(tmp_path / "configuracao.json"),
+            "--fila", str(tmp_path / "fila.db"), "--sem-auditoria", "--sem-treino", "--voltas", "0"]
+    assert cli.main(argv) == 0
+    criada = next(v for v in _BancadaDeMentira.vistos if v.startswith("criada:"))
+    assert (":so_dentro" in criada) is pao
+    assert (":passagem_juiz" in criada) is passagem
+    assert ":segue" not in criada and ":sem_fantasma" not in criada, "uma chave não liga a outra"
+    saida = capsys.readouterr().out
+    assert ("o PASSO SÓ DENTRO DO PÃO (FAROL_BANCADA_SO_DENTRO_DO_PAO)" in saida) is pao
+    assert ("a PASSAGEM PELO JUIZ (FAROL_BANCADA_PASSAGEM_PELO_JUIZ)" in saida) is passagem
 
 
 @pytest.mark.parametrize("guardar, passos, segue", [("1", "1", True), ("1", None, False), (None, "1", False)])
@@ -1065,6 +1143,55 @@ def test_com_a_regua_das_fantasmas_as_que_sairam_ficam_no_passos_json(tmp_path, 
     assert p["metades"] == 1, "a linha do tempo conta só as metades que ficaram"
 
 
+def test_a_regua_do_pao_e_a_passagem_pelo_juiz_vao_no_passos_json_e_o_evento_conta(tmp_path, monkeypatch):
+    from farol_agent import passos_do_lanche as pdl
+
+    def ler_com_as_reguas(self, abrir, juiz=None):
+        quadro, hora = self.quadros[len(self.quadros) // 2]
+        s = timedelta(seconds=1)
+        m = pdl.MetadeVista(1, 300.0, 200.0, 100.0, hora, 41.26)
+        # a carne → queijo → carne → queijo: a 2ª carne voltou à cor da 1ª e a passagem pelo juiz desfez o par
+        passos = [
+            pdl.Passo(hora, 1, "comeco", 1.0, None, quadro),
+            pdl.Passo(hora + 4 * s, 1, "passo", 0.5, 0.1, quadro, nome="Carne", nota=0.71, dentro=0.93, encaixe=(0, 0)),
+            pdl.Passo(hora + 8 * s, 1, "passo", 0.6, 0.1, quadro, nome="Queijo", nota=0.74, dentro=0.97, voltou=0.12,
+                      desfeita=True, encaixe=(0, 0)),
+            pdl.Passo(hora + 12 * s, 1, "passo", 0.55, 0.1, quadro, nome="Carne", nota=0.69, dentro=0.95, voltou=0.832,
+                      desfeita=True, encaixe=(-12, 0)),
+            # o braço que veio e foi continua passagem: o `voltou` vai junto, sem a marca
+            pdl.Passo(hora + 16 * s, 1, "transitorio", 0.3, 0.2, quadro, nome="Bacon", nota=0.55, dentro=0.4,
+                      voltou=0.91, encaixe=(3, -2)),
+        ]
+        fora = [pdl.Passo(hora + 2 * s, 1, "passo", 0.21, 0.6, quadro, dentro=0.117, encaixe=(0, 0))]
+        return pdl.Leitura([m], passos, None, fora_do_pao=fora)
+
+    monkeypatch.setattr(bav.PassosDoLanche, "ler", ler_com_as_reguas)
+    le = bav.LeituraDoCanal(4, ZONA, FluxoDeMentira(cena_do_embrulho()), DetectorDaCor(), AO_LONGO, tmp_path / "canal-04",
+                            relogio=lambda: T0, guardar_quadros=True, passos=True, juiz_de=lambda: _juiz_da_cor,
+                            so_dentro_do_pao=True, passagem_pelo_juiz=True)
+    assert (le._parametros_dos_passos.dentro_do_pao, le._parametros_dos_passos.passagem_nota) == (
+        bav.DENTRO_DO_PAO, bav.PASSAGEM_NOTA)
+    ler_tudo(le, 95)
+    le.encerrar("o agente parou")
+    p = next(e for e in linha_do_tempo(le.pasta) if e["evento"] == "passos")
+    lido = json.loads((le.pasta / p["pasta"] / "passos.json").read_text(encoding="utf-8"))
+    campos = [(s["tipo"], s.get("dentro"), s.get("voltou"), s.get("passagemDesfeita"), s.get("encaixe"))
+              for s in lido["passos"]]
+    assert campos == [
+        ("comeco", None, None, None, None),
+        ("passo", 0.93, None, None, [0, 0]),
+        ("passo", 0.97, 0.12, True, [0, 0]),
+        ("passo", 0.95, 0.832, True, [-12, 0]),
+        ("transitorio", 0.4, 0.91, None, [3, -2]),
+    ]
+    # o que ficou de fora pela régua do pão: sem recorte (não vai à conferência), com o quanto caiu dentro
+    assert lido["foraDoPao"] == [{"hora": lido["foraDoPao"][0]["hora"], "metade": 1, "tipo": "passo", "parte": 0.21,
+                                  "dentro": 0.117}]
+    assert sem_fuso(lido["foraDoPao"][0]["hora"]) == sem_fuso(lido["passos"][0]["hora"]) + timedelta(seconds=2)
+    # o evento: os passos (os três que ficaram passo), um fora do pão e um par desfeito
+    assert (p["passos"], p["foraDoPao"], p["passagensDesfeitas"], p["juiz"]) == (3, 1, 1, True)
+
+
 # ───────────────────────── o juiz de ingrediente nos passos ─────────────────────────
 
 
@@ -1136,3 +1263,247 @@ def test_sem_os_passos_o_juiz_nem_e_pedido(tmp_path):
     ler_tudo(le, 95)
     le.encerrar("o agente parou")
     assert pedidos == []
+
+
+# ───────────────────────── os quadros leves (17/12/2026; `FAROL_BANCADA_PASSOS_POR_S`) ─────────────────────────
+
+
+def a_5_por_s(cena_de_1):
+    """A cena a cinco quadros por segundo: cada quadro da cena também nos quatro instantes do meio do segundo dele."""
+    return [(t + timedelta(seconds=k / 5), img) for t, img in cena_de_1 for k in range(5)]
+
+
+def _com_leves(tmp_path, *, livre=lambda _p: SOBRA, juiz_de=None):
+    return bav.LeituraDoCanal(
+        4, ZONA, FluxoDeMentira(a_5_por_s(cena_do_embrulho())), DetectorDaCor(), AO_LONGO, tmp_path / "canal-04",
+        relogio=lambda: T0, guardar_quadros=True, passos=True, passos_por_s=5, livre=livre, juiz_de=juiz_de,
+    )
+
+
+def _leves(le: bav.LeituraDoCanal) -> list[str]:
+    return sorted(f.name for f in le.leves.iterdir())
+
+
+def test_os_quadros_leves_vao_para_a_pasta_deles_so_com_lanche_na_bancada_e_os_passos_os_leem(tmp_path):
+    # o lanche do embrulho a cinco por segundo: o lugar nasce aos 10 s, as metades são cobertas aos 40, o embrulho aos 70
+    le = _com_leves(tmp_path)
+    assert le.passos_por_s == 5 and le.leves == le.pasta / bav.LEVES
+    assert (le._parametros_dos_passos.confirma_s, le._parametros_dos_passos.junta_s) == (
+        bav.CONFIRMA_S_LEVES, bav.JUNTA_S_LEVES)
+    ler_tudo(le, 5 * 30)
+
+    # os quatro do meio de cada segundo, só desde que o lugar nasceu: a bancada sem lanche não guarda leve
+    leves = _leves(le)
+    assert len(leves) == 4 * 20 and le.contas.leves == 80
+    assert (leves[0], leves[-1]) == ("2026-10-15_21-00-10_200_l.jpg", "2026-10-15_21-00-29_800_l.jpg")
+    # a noite guardada (o que a identificação e o treino releem) segue a um por segundo: nenhum leve nela
+    sessao = le.pasta / bav.DENSA / "2026-10-15_21h00"
+    assert len(list((sessao / "recortes").iterdir())) == 30 and le.contas.quadros == 30
+    with (sessao / "paradas.csv").open(encoding="utf-8", newline="") as f:
+        assert len(list(csv.DictReader(f))) == 30
+
+    ler_tudo(le, 5 * 65)
+    le.encerrar("o agente parou")
+    assert _leves(le) == [], "no fim da leitura, nenhum leve fica"
+    p = next(e for e in linha_do_tempo(le.pasta) if e["evento"] == "passos")
+    lido = json.loads((le.pasta / p["pasta"] / "passos.json").read_text(encoding="utf-8"))
+    # os passos leram os leves — o milésimo está no nome do recorte (a hora do `passos.json` segue no segundo, como
+    # sempre): o começo no primeiro quadro parado (o leve de 10,2 s; a um por segundo, 11 s), a cobertura dos 40 s no
+    # leve de 40,2 s e o embrulho dos 70 s no de 70,2 s (o lugar acaba no quadro dos 72 s; a um por segundo, o embrulho
+    # ficava sem o segundo quadro parado e não virava passo)
+    assert sorted((s["metade"], s["tipo"], s["recorte"]) for s in lido["passos"]) == [
+        (1, "comeco", "21h00m10-200-m1-comeco.jpg"), (1, "passo", "21h00m40-200-m1-passo.jpg"),
+        (1, "passo", "21h01m10-200-m1-passo.jpg"), (2, "comeco", "21h00m10-200-m2-comeco.jpg"),
+        (2, "passo", "21h00m40-200-m2-passo.jpg"), (2, "passo", "21h01m10-200-m2-passo.jpg"),
+    ]
+    assert all((le.pasta / p["pasta"] / s["recorte"]).is_file() for s in lido["passos"])
+    # a ordem do arquivo é a da hora inteira, com o milésimo (quem sobe para a nuvem ordena pela hora sem mudar a ordem
+    # dos passos do mesmo segundo)
+    assert [s["recorte"][:12] for s in lido["passos"]] == sorted(s["recorte"][:12] for s in lido["passos"])
+    resumo = [e for e in linha_do_tempo(le.pasta) if e["evento"] == "resumo"][-1]
+    # os leves de 10,2 s a 71,8 s: o lugar nasce no quadro dos 10 s e acaba no dos 72 s
+    assert (resumo["leves"], resumo["levesSemFolga"], resumo["passos"]) == (4 * 62, 0, 1)
+    assert isinstance(resumo["msPorLeve"], int)
+
+
+def test_os_leves_ficam_enquanto_o_lugar_espera_o_movido_e_os_passos_sao_lidos_e_saem_depois(tmp_path):
+    lendo, pode_ler = threading.Event(), threading.Event()
+
+    def juiz_de():
+        lendo.set()
+        pode_ler.wait(30)
+        return None
+
+    le = _com_leves(tmp_path, juiz_de=juiz_de)
+    # o embrulho aos 70 s (o lugar acaba no quadro dos 72 s): ele espera 10 s a volta do movido antes de os passos
+    # serem pedidos
+    ler_tudo(le, 5 * 73)
+    assert le.lugares.recentes and not le.lugares.ativos and not le._lendo
+    assert len(_leves(le)) == 4 * 62, "os leves do lanche que ainda pode voltar ficam"
+    for _ in range(5 * 15):
+        if le._lendo:
+            break
+        le.um_quadro()
+    assert le._lendo, "os passos do lanche foram pedidos"
+    ler_tudo(le, 5)  # mais um quadro de um por segundo: a limpeza roda com os passos ainda por ler
+    assert lendo.wait(10) and len(_leves(le)) == 4 * 62, "os leves do lanche que se lê ficam"
+    pode_ler.set()
+    le._fila_passos.join()
+    ler_tudo(le, 5)
+    assert _leves(le) == [], "lidos os passos, os leves saem"
+    le.encerrar("o agente parou")
+    assert len([e for e in linha_do_tempo(le.pasta) if e["evento"] == "passos"]) == 1
+
+
+def test_abaixo_da_folga_do_disco_nenhum_leve_entra_e_e_dito_uma_vez(tmp_path, monkeypatch, caplog):
+    # ERR-156: a noite guardada já ocupa ~1 GB por hora; abaixo da folga, os leves não entram no disco
+    monkeypatch.setattr(bav, "FOLGA_LEVES_A_CADA_S", 0.0)  # conferida a cada leve, para o teste
+    livre = {"bytes": 0}
+    le = _com_leves(tmp_path, livre=lambda _p: livre["bytes"])
+    with caplog.at_level(logging.WARNING, logger="farol_agent.bancada_ao_vivo"):
+        ler_tudo(le, 5 * 30)
+        assert _leves(le) == [] and (le.contas.leves, le.contas.leves_sem_folga) == (0, 80)
+        # a folga voltou: os leves também
+        livre["bytes"] = SOBRA
+        ler_tudo(le, 5 * 5)
+    assert len(_leves(le)) == 4 * 5
+    assert caplog.text.count("menos de 12 GB livres") == 1, "dito uma vez"
+    le.encerrar("o agente parou")
+    resumo = [e for e in linha_do_tempo(le.pasta) if e["evento"] == "resumo"][-1]
+    assert (resumo["levesSemFolga"], resumo["passos"]) == (80, 1), "os passos do lanche saem do mesmo jeito"
+
+
+def test_sem_conseguir_medir_o_disco_nenhum_leve_entra(tmp_path):
+    def quebra(_p):
+        raise OSError("o disco não respondeu")
+
+    le = _com_leves(tmp_path, livre=quebra)
+    ler_tudo(le, 5 * 15)
+    assert _leves(le) == [] and le.contas.leves_sem_folga == 20
+    le.encerrar("o agente parou")
+
+
+def test_os_leves_que_sobraram_saem_no_comeco_do_laco_do_canal_e_nunca_no_comeco_de_uma_leitura(tmp_path):
+    canal = tmp_path / bav.PASTA / "canal-04"
+    leves = canal / bav.LEVES
+    leves.mkdir(parents=True)
+    (leves / "2026-10-15_20-59-00_200_l.jpg").write_bytes(b"de antes")
+    (leves / "anotacao.txt").write_text("de outra pessoa", encoding="utf-8")
+
+    # uma leitura que começa (a configuração do canal mudou) não mexe neles: os passos da leitura anterior, no mesmo
+    # processo, podem estar lendo os leves dela
+    bav.LeituraDoCanal(4, ZONA, FluxoDeMentira(), DetectorDaCor(), AO_LONGO, canal, relogio=lambda: T0,
+                       guardar_quadros=True, passos=True, passos_por_s=5, livre=lambda _p: SOBRA)
+    assert sorted(f.name for f in leves.iterdir()) == ["2026-10-15_20-59-00_200_l.jpg", "anotacao.txt"]
+
+    # o laço do canal começa uma vez por processo: aí os leves que sobraram saem, e o que não é leve fica
+    s = bav.BancadaAoVivo(em_disco(tmp_path), [4], detector_de=lambda: None, guardar_quadros=True, passos=True,
+                          passos_por_s=5, livre=lambda _p: SOBRA)
+    assert s.pasta_do_canal(4) == canal
+    s._parar.set()
+    s._rodar_canal(4)
+    assert [f.name for f in leves.iterdir()] == ["anotacao.txt"]
+    assert bav.apagar_leves_que_sobraram(tmp_path / "sem-pasta") == 0
+
+
+def test_no_fim_da_leitura_com_os_passos_ainda_por_ler_os_leves_ficam_ate_a_linha_dos_passos_acabar(tmp_path,
+                                                                                                    monkeypatch):
+    # o fim da leitura espera os passos só até `ESPERA_PASSOS_S` (o agente parando, a configuração mudando); passada a
+    # espera, a linha dos passos termina a fila sozinha — e os leves que ela ainda vai ler não saem antes
+    monkeypatch.setattr(bav, "ESPERA_PASSOS_S", 0.05)
+    lendo, pode_ler = threading.Event(), threading.Event()
+
+    def juiz_de():
+        lendo.set()
+        pode_ler.wait(30)
+        return None
+
+    le = _com_leves(tmp_path, juiz_de=juiz_de)
+    ler_tudo(le, 5 * 95)  # o lanche inteiro: os passos são pedidos depois da volta do movido
+    assert lendo.wait(10), "os passos do lanche estão sendo lidos"
+    le.encerrar("a configuração do canal mudou")
+    assert len(_leves(le)) == 4 * 62, "a espera passou com os passos ainda por ler: os leves ficam"
+    pode_ler.set()
+    le._trabalhador.join(30)
+    assert not le._trabalhador.is_alive()
+    assert _leves(le) == [], "lidos os passos, a linha dos passos apaga os leves e acaba"
+    p = next(e for e in linha_do_tempo(le.pasta) if e["evento"] == "passos")
+    lido = json.loads((le.pasta / p["pasta"] / "passos.json").read_text(encoding="utf-8"))
+    assert {"21h00m40-200-m1-passo.jpg", "21h00m40-200-m2-passo.jpg"} <= {s["recorte"] for s in lido["passos"]}, (
+        "os passos leram os leves")
+
+
+@pytest.mark.parametrize("guardar, passos", [(True, False), (False, True)])
+def test_os_leves_so_ligam_com_os_passos_e_a_noite_guardada(tmp_path, guardar, passos):
+    le = bav.LeituraDoCanal(4, ZONA, FluxoDeMentira(cena_do_embrulho()[:30]), DetectorDaCor(), AO_LONGO,
+                            tmp_path / "canal-04", relogio=lambda: T0, guardar_quadros=guardar, passos=passos,
+                            passos_por_s=5)
+    assert le.passos_por_s == 1 and le.leves is None
+    assert (le._parametros_dos_passos.confirma_s, le._parametros_dos_passos.junta_s) == (0.0, 0.0)
+    ler_tudo(le, 30)
+    le.encerrar("o agente parou")
+    assert not (le.pasta / bav.LEVES).exists()
+    assert "leves" not in [e for e in linha_do_tempo(le.pasta) if e["evento"] == "resumo"][-1]
+
+
+@pytest.mark.parametrize("valor, n", [(None, 1), ("", 1), ("x", 1), ("2.5", 1), ("0", 1), ("6", 1), ("-2", 1),
+                                      ("1", 1), ("2", 2), (" 5 ", 5)])
+def test_a_chave_dos_quadros_leves(valor, n):
+    assert bav.passos_por_s(valor) == n
+    assert (bav.PASSOS_POR_S, bav.MAX_PASSOS_POR_S) == ("FAROL_BANCADA_PASSOS_POR_S", 5)
+
+
+@pytest.mark.parametrize("passos, n", [(True, 5), (False, 1)])
+def test_o_servico_passa_os_quadros_leves_a_leitura_do_canal_so_com_os_passos(tmp_path, passos, n):
+    sv = Servico(em_disco(tmp_path), FluxoDeMentira(cena()[:10]), guardar_quadros=True, passos=passos, passos_por_s=5)
+    sv.passos(3)
+    assert sv.s.passos_por_s == n and sv.c.leitura is not None and sv.c.leitura.passos_por_s == n
+    assert (sv.c.leitura.leves is not None) is (n > 1)
+    sv.s.fechar(sv.c, "o agente parou")
+
+
+def test_com_os_quadros_leves_o_laco_do_canal_volta_cinco_vezes_por_segundo(tmp_path):
+    class Parar:
+        def __init__(self):
+            self.esperas = []
+
+        def is_set(self):
+            return len(self.esperas) >= 3
+
+        def wait(self, s):
+            self.esperas.append(s)
+
+    esperas = {}
+    for passos in (True, False):
+        s = bav.BancadaAoVivo(em_disco(tmp_path), [4], detector_de=lambda: None, a_cada_s=1.0, guardar_quadros=True,
+                              passos=passos, passos_por_s=5, livre=lambda _p: SOBRA)
+        s._parar = Parar()
+        s._rodar_canal(4)
+        esperas[passos] = s._parar.esperas
+    # a espera é o período menos o tempo da volta (aqui sem leitura: quase nada)
+    assert max(esperas[True]) <= 0.2 and max(esperas[False]) > 0.2, esperas
+    assert all(e <= 1.0 for e in esperas[False]), esperas
+
+
+@pytest.mark.parametrize("guardar, passos, valor, n", [("1", "1", "5", 5), ("1", None, "5", 1), (None, "1", "5", 1),
+                                                       ("1", "1", "9", 1), ("1", "1", None, 1)])
+def test_o_agente_liga_os_quadros_leves_so_com_os_passos(tmp_path, monkeypatch, capsys, guardar, passos, valor, n):
+    from farol_agent import nuvem
+
+    _BancadaDeMentira.vistos.clear()
+    monkeypatch.setenv("FAROL_AGENTE_TOKEN", "token-de-teste")
+    monkeypatch.setenv(bav.VARIAVEL, "4")
+    monkeypatch.delenv(bav.INGREDIENTES, raising=False)
+    for nome, v in ((bav.GUARDAR, guardar), (bav.PASSOS, passos), (bav.PASSOS_POR_S, valor)):
+        if v is None:
+            monkeypatch.delenv(nome, raising=False)
+        else:
+            monkeypatch.setenv(nome, v)
+    monkeypatch.setattr(nuvem, "ClienteNuvem", _ClienteDeMentira)
+    monkeypatch.setattr(bav, "BancadaAoVivo", _BancadaDeMentira)
+    monkeypatch.setattr(treino_servico, "TreinoEmFundo", lambda *a, **k: None)
+    argv = ["servir", "--nuvem", "https://api.exemplo", "--config", str(tmp_path / "configuracao.json"),
+            "--fila", str(tmp_path / "fila.db"), "--sem-auditoria", "--sem-treino", "--voltas", "0"]
+    assert cli.main(argv) == 0
+    assert (":5_por_s" in _BancadaDeMentira.vistos[0]) is (n > 1)
+    assert ("os PASSOS A 5 QUADROS POR SEGUNDO (FAROL_BANCADA_PASSOS_POR_S)" in capsys.readouterr().out) is (n > 1)

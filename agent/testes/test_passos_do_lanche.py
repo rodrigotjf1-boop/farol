@@ -17,7 +17,11 @@ são passados prontos (o Hough tem o teste dele). O que se protege:
 - com o JUIZ DE INGREDIENTE (aqui, um de mentira que olha a cor do miolo da janela): a peça que sai da janela (o lanche
   levado: a janela vê o inox) termina ali, e nada depois dela conta — nem o pão do lanche seguinte no mesmo lugar; o
   passo sem ingrediente que não toma a janela é vazio; a metade que não começa em comida sai; o começo e os passos levam
-  o nome e a nota.
+  o nome e a nota;
+- com os QUADROS LEVES (cinco por segundo, 17/12/2026): o queijo coberto em pouco mais de um segundo é passo (a um por
+  segundo, some); a mão parada menos que o `confirma_s` não é; o braço apoiado segue passagem; o pedaço que assenta logo
+  depois entra no passo de antes, e a camada que chega por cima não; o leve fora de ordem não entra; sem eles, a conta de
+  sempre.
 """
 
 from __future__ import annotations
@@ -40,6 +44,9 @@ QUEIJO = (20, 190, 250)
 CARNE = (40, 70, 115)
 MAO = (70, 100, 150)
 COROA = (40, 110, 190)
+# o reflexo do papel laminado: o mesmo cinza do papel (o encaixe da janela, que olha o cinza, não anda com ele) e a cor
+# bem diferente (ΔE 38 do papel)
+SUJEIRA = (255, 200, 215)
 
 
 def _desenho(semente: int, h: int, w: int, forca: int) -> np.ndarray:
@@ -52,10 +59,12 @@ MANCHAS = _desenho(2, ALTURA, LARGURA, 30)
 
 
 def mesa(paes=(TAMPA, BASE), queijos=(), carnes=(), maos=(), coroas=(), luz=0, empurrao=(0, 0), papel_na_mesa=True,
-         inox=(95, 95, 95)) -> np.ndarray:
+         inox=(95, 95, 95), sujeiras=()) -> np.ndarray:
     """A bancada num quadro: `paes` (cx, cy); `queijos` (cx, cy, lado); `carnes` (cx, cy, raio); `maos` (x0, y0, x1, y1);
     `coroas` (cx, cy): a tampa já virada em cima; `luz`: somada ao quadro todo; `empurrao`: o papel e tudo em cima dele
-    andam (dx, dy); sem `papel_na_mesa`, só o inox (o lanche foi levado com o papel); `inox`: a cor do tampo."""
+    andam (dx, dy); sem `papel_na_mesa`, só o inox (o lanche foi levado com o papel); `inox`: a cor do tampo; `sujeiras`
+    (cx, cy, raio, de, até): o setor de um disco (em graus) no papel, POR BAIXO do pão — só o que passa da borda dele
+    aparece (o reflexo do papel laminado, a sujeira que a mão deixa no inox)."""
     img = np.empty((ALTURA, LARGURA, 3), np.int16)
     img[:] = inox
     x0, y0, x1, y1 = PAPEL
@@ -63,6 +72,8 @@ def mesa(paes=(TAMPA, BASE), queijos=(), carnes=(), maos=(), coroas=(), luz=0, e
     if papel_na_mesa:
         cv2.rectangle(papel, (x0, y0), (x1, y1), 1, -1)
     img[papel.astype(bool)] = (200, 215, 225)
+    for cx, cy, r, de, ate in sujeiras:
+        cv2.ellipse(img, (cx, cy), (r, r), 0, de, ate, SUJEIRA, -1)
     # o desenho impresso no papel (fixo): manchas fortes onde o papel está
     img = np.where(papel[..., None].astype(bool), img + MANCHAS, img + FUNDO)
     for cx, cy in paes:
@@ -720,3 +731,359 @@ def test_o_juiz_nao_olha_a_passagem_nem_o_fechamento():
     assert contados(leitura) == [(1, "transitorio", 5), (1, "transitorio", 11)]
     # só os dois começos foram olhados
     assert len(juiz.olhados) == 2
+
+
+# ───────────────────────── os quadros leves (17/12/2026, a B0 da bancada pintada) ─────────────────────────
+
+# a conta do passo com os quadros leves, como a bancada ao vivo liga (`bancada_ao_vivo.CONFIRMA_S_LEVES`, `JUNTA_S_LEVES`)
+LEVES = pdl.Parametros(confirma_s=0.8, junta_s=0.5)
+MAO_A, MAO_B = (250, 180, 420, 240), (280, 200, 430, 270)
+
+
+def ler_a_5(cena: list[np.ndarray], p: pdl.Parametros | None = None, paes=(TAMPA, BASE)) -> pdl.Leitura:
+    """Lê a cena a cinco quadros por segundo desde T0: um em cada cinco pelo `ver` (o de um por segundo, com os pães),
+    os outros quatro pelo `ver_leve` — como a bancada ao vivo faz com `FAROL_BANCADA_PASSOS_POR_S=5`."""
+    passos = pdl.PassosDoLanche(p or LEVES)
+    quadros = {}
+    achados = [(float(cx), float(cy), float(D)) for cx, cy in paes]
+    for i, img in enumerate(cena):
+        nome = f"q{i:03d}"
+        quadros[nome] = img
+        hora = T0 + timedelta(seconds=i / 5)
+        if i % 5 == 0:
+            passos.ver(nome, hora, img, caixas_de(paes), 0, LARGURA, achados=achados)
+        else:
+            passos.ver_leve(nome, hora)
+    return passos.ler(lambda nome: quadros.get(nome))
+
+
+def em_s(leitura: pdl.Leitura) -> list[tuple[int, str, float]]:
+    """Os passos que não são o começo: (metade, tipo, segundo com uma casa)."""
+    return [(s.metade, s.tipo, round((s.hora - T0).total_seconds(), 1)) for s in leitura.passos if s.tipo != "comeco"]
+
+
+def test_a_cinco_por_segundo_o_queijo_coberto_em_pouco_mais_de_um_segundo_e_um_passo():
+    # o queijo fica à vista 1,2 s (4,4 a 5,4 s) e a carne o cobre inteiro: a um quadro por segundo, nenhum quadro parado
+    # o mostra — o queijo some e só a carne é passo (o "queijo entre as carnes" do dono, 17/12)
+    cena = [mesa()] * 20 + [mesa(maos=[MAO_A]), mesa(maos=[MAO_B])] + [mesa(queijos=[(300, 250, 96)])] * 6
+    cena += [mesa(queijos=[(300, 250, 96)], maos=[MAO_A]), mesa(queijos=[(300, 250, 96)], maos=[MAO_B])]
+    cena += [mesa(queijos=[(300, 250, 96)], carnes=[(300, 250, 70)])] * 20
+    assert contados(ler(cena[::5])) == [(1, "passo", 7)], "a um por segundo, o queijo some"
+    leitura = ler_a_5(cena)
+    assert em_s(leitura) == [(1, "passo", 4.6), (1, "passo", 6.2)], "o queijo e depois a carne, na ordem"
+    queijo, carne = (s for s in leitura.passos if s.tipo == "passo")
+    assert 0.35 <= queijo.parte <= 0.5 and carne.parte > queijo.parte
+    # o começo de cada metade sai do primeiro quadro parado, que agora é o leve de 0,2 s
+    assert {round((s.hora - T0).total_seconds(), 1) for s in leitura.passos if s.tipo == "comeco"} == {0.2}
+
+
+def test_a_cinco_por_segundo_a_mao_parada_menos_que_o_confirma_nao_e_passo():
+    # a mão para 0,4 s em cima da tampa e sai: a cinco por segundo ela fica "parada" em dois quadros seguidos
+    cena = [mesa()] * 20 + [mesa(maos=[MAO_A])] * 3 + [mesa()] * 20
+    assert em_s(ler_a_5(cena)) == [], "o que chegou só vira passo igual por `confirma_s`"
+    # sem o `confirma_s`, a mesma mão vira dois passos de passagem
+    assert em_s(ler_a_5(cena, p=pdl.Parametros())) == [(1, "transitorio", 4.2), (1, "transitorio", 4.8)]
+    assert contados(ler(cena[::5])) == [], "a um por segundo, a mão nem aparece parada"
+
+
+def test_a_cinco_por_segundo_o_braco_apoiado_dois_segundos_continua_passagem():
+    cena = [mesa()] * 20 + [mesa(maos=[(300, 222, 430, 278)])] * 10 + [mesa()] * 15
+    assert em_s(ler_a_5(cena)) == [(1, "transitorio", 4.2), (1, "transitorio", 6.2)]
+
+
+def test_o_pedaco_que_assenta_logo_depois_entra_no_passo_de_antes():
+    # o queijo chega por partes: a metade da esquerda (4,4 s) e, 0,2 s depois de o passo dela confirmar, a da direita
+    esquerda, direita = (268, 250, 64), (332, 250, 64)
+    cena = [mesa()] * 20 + [mesa(maos=[MAO_A]), mesa(maos=[MAO_B])] + [mesa(queijos=[esquerda])] * 6
+    cena += [mesa(queijos=[esquerda, direita])] * 10
+    leitura = ler_a_5(cena)
+    assert em_s(leitura) == [(1, "passo", 4.6)], "um passo só: o pedaço entrou nele"
+    passo = next(s for s in leitura.passos if s.tipo == "passo")
+    assert 0.3 <= passo.parte <= 0.4, "a parte é a das duas metades do queijo"
+    assert passo.quadro == "q032", "o recorte é o do quadro em que a peça inteira assentou"
+    # sem o `junta_s`, o pedaço é um passo à parte
+    assert em_s(ler_a_5(cena, p=pdl.Parametros(confirma_s=0.8))) == [(1, "passo", 4.6), (1, "passo", 5.6)]
+
+
+def test_a_camada_que_chega_por_cima_logo_depois_nao_entra_no_passo_de_antes():
+    # a carne cobre o queijo 0,4 s depois de o passo dele confirmar: é quase toda em cima dele — camada nova
+    cena = [mesa()] * 20 + [mesa(maos=[MAO_A]), mesa(maos=[MAO_B])] + [mesa(queijos=[(300, 250, 96)])] * 6
+    cena += [mesa(queijos=[(300, 250, 96)], carnes=[(300, 250, 70)])] * 10
+    assert em_s(ler_a_5(cena)) == [(1, "passo", 4.6), (1, "passo", 5.8)]
+
+
+def test_o_pedaco_e_o_que_encosta_no_passo_de_antes_quase_todo_fora_dele():
+    velho = np.zeros((100, 100), bool)
+    velho[20:60, 20:50] = True
+    encosta, longe, por_cima = (np.zeros_like(velho) for _ in range(3))
+    encosta[20:60, 50:70] = True
+    longe[20:60, 80:95] = True
+    por_cima[25:55, 25:60] = True
+    assert pdl.pedaco_de(encosta, velho)
+    assert not pdl.pedaco_de(longe, velho), "não encosta"
+    assert not pdl.pedaco_de(por_cima, velho), "quase todo em cima do de antes: camada nova"
+    assert not pdl.pedaco_de(np.zeros_like(velho), velho), "nada chegou"
+
+
+def test_o_quadro_leve_fora_de_ordem_ou_repetido_nao_entra_e_as_metades_saem_so_dos_de_um_por_segundo():
+    passos = pdl.PassosDoLanche()
+    passos.ver("q0", T0, mesa(), caixas_de((TAMPA, BASE)), 0, LARGURA,
+               achados=[(float(cx), float(cy), float(D)) for cx, cy in (TAMPA, BASE)])
+    for nome, s in (("l1", 0.2), ("l1-de-novo", 0.2), ("l-antes", 0.1), ("l2", 0.4)):
+        passos.ver_leve(nome, T0 + timedelta(seconds=s))
+    assert [q for q, _ in passos.todos] == ["q0", "l1", "l2"]
+    assert passos.quadros == [("q0", T0)]
+
+
+def test_sem_os_leves_a_conta_do_passo_e_a_de_sempre():
+    p = pdl.Parametros()
+    assert (p.confirma_s, p.junta_s) == (0.0, 0.0)
+    # a mesma cena do queijo, a um por segundo, com e sem os parâmetros dos leves: o mesmo passo (um segundo entre dois
+    # quadros parados já passa do `confirma_s`)
+    cena = [mesa()] * 4 + [mesa(maos=[(250, 180, 420, 240)]), mesa(maos=[(280, 200, 430, 270)])]
+    cena += [mesa(queijos=[(300, 250, 96)])] * 4
+    assert contados(ler(cena)) == contados(ler(cena, p=LEVES)) == [(1, "passo", 7)]
+
+
+# ───────────────────────── o passo só dentro do pão (17/12/2026, a B0 da bancada pintada) ─────────────────────────
+
+# a metade da direita do anel entre o pão (70 px) e a borda da janela (0,62 do diâmetro: 86 px), em volta da tampa
+ANEL = [(300, 250, 86, -90, 90)]
+
+
+def test_a_regua_do_pao_e_a_passagem_pelo_juiz_nascem_desligadas():
+    p = pdl.Parametros()
+    assert (p.dentro_do_pao, p.passagem_nota) == (0.0, 0.0)
+
+
+def test_o_que_chega_so_no_anel_em_volta_do_pao_e_passo_sem_a_regua_e_fica_de_fora_com_ela():
+    # o dono: "quando tem uma sujeira no inox ou papel laminado e detecta como ingrediente" — o anel muda sozinho, sem
+    # nada no pão
+    cena = [mesa()] * 4 + [mesa(sujeiras=ANEL)] * 6
+    sem = ler(cena)
+    assert contados(sem) == [(1, "passo", 4)], "sem a régua, a mancha no anel é um passo"
+    passo = next(s for s in sem.passos if s.tipo == "passo")
+    assert passo.dentro is not None and passo.dentro < 0.2, "quase nada dela caiu dentro do pão"
+    assert sem.fora_do_pao == [] and next(s for s in sem.passos if s.tipo == "comeco").dentro is None
+    com = ler(cena, p=pdl.Parametros(dentro_do_pao=0.5))
+    assert contados(com) == [], "com a régua, não é passo"
+    assert [(s.metade, seg(s), s.tipo) for s in com.fora_do_pao] == [(1, 4, "passo")], "fica dito à parte"
+
+
+def test_com_a_regua_o_que_chegou_fora_entra_no_estado_e_o_queijo_depois_conta():
+    # a mancha entra calada no estado assentado: o queijo que chega depois é UM passo (a janela não vê a mancha de novo)
+    cena = [mesa()] * 4 + [mesa(sujeiras=ANEL)] * 4 + [mesa(sujeiras=ANEL, maos=[(250, 180, 420, 240)])]
+    cena += [mesa(sujeiras=ANEL, queijos=[(300, 250, 96)])] * 4
+    com = ler(cena, p=pdl.Parametros(dentro_do_pao=0.5))
+    assert contados(com) == [(1, "passo", 10)]
+    assert [seg(s) for s in com.fora_do_pao] == [4]
+    assert next(s for s in com.passos if s.tipo == "passo").dentro > 0.9
+
+
+def test_com_a_regua_a_fatia_que_passa_da_borda_do_pao_continua_passo():
+    # a fatia de 140 px no pão de 140: os cantos passam da borda dele (e da janela), o miolo é todo pão
+    cena = [mesa()] * 4 + [mesa(maos=[(250, 180, 420, 240)]), mesa(maos=[(280, 200, 430, 270)])]
+    cena += [mesa(queijos=[(300, 250, 140)])] * 4
+    sem, com = ler(cena), ler(cena, p=pdl.Parametros(dentro_do_pao=0.5))
+    assert contados(sem) == contados(com) == [(1, "passo", 7)]
+    assert 0.7 <= next(s for s in com.passos if s.tipo == "passo").dentro < 0.95
+    assert com.fora_do_pao == []
+
+
+def _provisorio_que_passa_da_borda() -> list[np.ndarray]:
+    """O fechamento do teste da carne provisória, com um retângulo parado UM quadro na base (6), metade fora do pão."""
+    cena = [mesa()] * 4
+    cena += [mesa(maos=[(250, 360, 420, 430)])]
+    cena += [mesa(maos=[(290, 335, 400, 505), (380, 360, 450, 480)])]
+    cena += [mesa(maos=[(290, 335, 400, 505)])]
+    cena += [mesa(paes=[BASE], coroas=[(305, 330)], maos=[(260, 280, 400, 380)])]
+    cena += [mesa(paes=[BASE], coroas=[BASE])] * 3
+    return cena
+
+
+def test_com_a_regua_o_provisorio_do_fechamento_tambem_so_dentro_do_pao():
+    cena = _provisorio_que_passa_da_borda()
+    pontos = lambda i: [TAMPA, BASE] if i < 7 else [BASE]  # noqa: E731
+    sem = ler(cena, pontos_de=pontos)
+    assert contados(sem) == [(2, "provisorio", 6), (1, "fechou", 9)]
+    dentro = next(s for s in sem.passos if s.tipo == "provisorio").dentro
+    assert dentro is not None and 0.3 < dentro < 0.9
+    # a régua logo acima do que caiu dentro do pão: o provisório fica de fora, e nenhum pendente de antes no lugar dele
+    acima = ler(cena, pontos_de=pontos, p=pdl.Parametros(dentro_do_pao=dentro + 0.05))
+    assert contados(acima) == [(1, "fechou", 9)]
+    assert [(s.metade, seg(s), s.tipo) for s in acima.fora_do_pao] == [(2, 6, "provisorio")]
+    abaixo = ler(cena, pontos_de=pontos, p=pdl.Parametros(dentro_do_pao=dentro - 0.05))
+    assert contados(abaixo) == [(2, "provisorio", 6), (1, "fechou", 9)] and abaixo.fora_do_pao == []
+
+
+def test_com_a_regua_o_pedaco_que_assenta_entra_no_passo_de_antes_mesmo_fora_do_pao():
+    # o queijo do teste do pedaço que assenta, com o pedaço da direita passando da borda do pão: com os leves, ele entra no
+    # passo de antes (é a borda de uma peça que já contou); só com o `confirma_s`, é um passo à parte — e fica de fora
+    esquerda, direita = (275, 250, 50), [(325, 250, 50), (365, 250, 50)]
+    cena = [mesa()] * 20 + [mesa(maos=[MAO_A]), mesa(maos=[MAO_B])] + [mesa(queijos=[esquerda])] * 6
+    cena += [mesa(queijos=[esquerda] + direita)] * 10
+    so_confirma = ler_a_5(cena, p=pdl.Parametros(confirma_s=0.8))
+    assert em_s(so_confirma) == [(1, "passo", 4.6), (1, "passo", 5.6)]
+    base, pedaco = (s for s in so_confirma.passos if s.tipo == "passo")
+    assert base.dentro > 0.95 and pedaco.dentro < base.dentro - 0.05
+    regua = pedaco.dentro + 0.03
+    separado = ler_a_5(cena, p=pdl.Parametros(confirma_s=0.8, dentro_do_pao=regua))
+    assert em_s(separado) == [(1, "passo", 4.6)] and [round((s.hora - T0).total_seconds(), 1)
+                                                      for s in separado.fora_do_pao] == [5.6]
+    junto = ler_a_5(cena, p=pdl.Parametros(confirma_s=0.8, junta_s=0.5, dentro_do_pao=regua))
+    assert em_s(junto) == [(1, "passo", 4.6)] and junto.fora_do_pao == []
+    assert next(s for s in junto.passos if s.tipo == "passo").parte > base.parte, "o pedaço entrou no passo de antes"
+
+
+# ───────────────────────── a passagem pelo juiz (17/12/2026, a B0 da bancada pintada) ─────────────────────────
+
+MAO_1 = (250, 180, 420, 240)
+
+
+def _camadas(terceira: dict, quarta: dict) -> list[np.ndarray]:
+    """Carne e queijo na tampa, cada camada parada 3 s depois de uma mão: a carne (6), o queijo que a cobre (10), a
+    `terceira` (14) e a `quarta` (18)."""
+    cena = [mesa()] * 4
+    for camada in (dict(carnes=[(300, 250, 44)]), dict(queijos=[(300, 250, 96)]), terceira, quarta):
+        cena += [mesa(maos=[MAO_1])] + [mesa(**camada)] * 3
+    return cena
+
+
+# a carne → queijo → carne → queijo do dono (17/12): a segunda carne tem a cor da primeira, e o queijo de cima a do de baixo
+NUMERO_11 = _camadas(dict(queijos=[(300, 250, 96)], carnes=[(300, 250, 40)]), dict(queijos=[(300, 250, 96)]))
+
+
+def test_a_carne_sobre_o_queijo_com_a_cor_da_carne_de_baixo_vira_passagem_pela_cor():
+    leitura = ler(NUMERO_11)
+    assert contados(leitura) == [(1, "passo", 6), (1, "transitorio", 10), (1, "transitorio", 14), (1, "passo", 18)]
+    carne, queijo, carne2, queijo2 = (s for s in leitura.passos if s.tipo != "comeco")
+    # o quanto voltou: só quando a passagem foi conferida (a primeira não tem passo antes; a de depois da passagem também não)
+    assert carne.voltou is None and queijo2.voltou is None
+    assert queijo.voltou is not None and queijo.voltou < 0.2, "o queijo não devolveu o pão"
+    assert carne2.voltou is not None and carne2.voltou >= pdl.Parametros().voltou_parte, "devolveu a cor da primeira"
+    assert carne2.par is queijo and queijo.par is None
+    assert not any(s.desfeita for s in leitura.passos)
+
+
+def test_cada_passo_guarda_onde_o_encaixe_coube_e_o_braco_liso_puxa_o_encaixe():
+    leitura = ler(NUMERO_11)
+    assert {s.encaixe for s in leitura.passos if s.tipo != "comeco"} == {(0, 0)}, "as camadas: o estado cabe no lugar"
+    assert all(s.encaixe is None for s in leitura.passos if s.tipo == "comeco")
+    # o braço liso parado sobre o queijo puxa o encaixe até a borda da folga (12 px na escala da conta): a volta do braço
+    # não é vista inteira, e nem a passagem — o que o `encaixe` no `passos.json` mede na loja (17/12/2026)
+    braco = _camadas(dict(queijos=[(300, 250, 96)], maos=[(285, 222, 430, 278)]), dict(queijos=[(300, 250, 96)]))
+    leitura = ler(braco)
+    assert [(t, s) for _, t, s in contados(leitura)] == [("passo", 6), ("passo", 10), ("passo", 14), ("passo", 18)]
+    assert [s.encaixe for s in leitura.passos if s.tipo != "comeco"][2:] == [(-12, 0), (-12, 0)]
+
+
+def test_com_a_passagem_pelo_juiz_a_camada_de_cor_repetida_volta_a_ser_passo():
+    juiz = JuizDeMentira()
+    leitura = ler(NUMERO_11, p=pdl.Parametros(passagem_nota=0.65), juiz=juiz)
+    assert contados(leitura) == [(1, "passo", 6), (1, "passo", 10), (1, "passo", 14), (1, "passo", 18)]
+    assert [s.nome for s in leitura.passos if s.tipo == "passo"] == ["Carne", "Queijo", "Carne", "Queijo"]
+    assert [seg(s) for s in leitura.passos if s.desfeita] == [10, 14]
+    # cada passo foi julgado uma vez só (a passagem julga o par antes da conta de sempre): os 2 começos e os 4 passos
+    assert len(juiz.olhados) == 6
+    # sem a chave, o juiz não olha a passagem
+    assert contados(ler(NUMERO_11, juiz=JuizDeMentira()))[1:3] == [(1, "transitorio", 10), (1, "transitorio", 14)]
+
+
+def test_com_a_passagem_pelo_juiz_o_par_com_nota_baixa_fica_passagem_e_leva_o_que_o_juiz_leu():
+    leitura = ler(NUMERO_11, p=pdl.Parametros(passagem_nota=0.75), juiz=JuizDeMentira())
+    assert contados(leitura)[1:3] == [(1, "transitorio", 10), (1, "transitorio", 14)]
+    assert [(s.nome, s.nota) for s in leitura.passos if s.tipo == "transitorio"] == [("Queijo", 0.70), ("Carne", 0.70)]
+    assert not any(s.desfeita for s in leitura.passos)
+
+
+class JuizPorQuadro:
+    """O juiz que responde pelo QUADRO: cada quadro é uma imagem lisa com o número dele, e o juiz devolve o que foi dito
+    para aquele número (a decisão da passagem pelo juiz sem depender do desenho da cena)."""
+
+    def __init__(self, vistos: dict) -> None:
+        self.vistos = vistos
+
+    def __call__(self, corte: np.ndarray) -> _Visto:
+        return self.vistos[int(corte[0, 0, 0])]
+
+
+def _par(primeiro, segundo, p: pdl.Parametros | None = None, sem_par: bool = False,
+         voltou: float | None = 0.81) -> tuple[pdl.Passo, pdl.Passo]:
+    """O par transitório de uma metade (o primeiro no quadro 1, o segundo no 2), julgado pela passagem pelo juiz. O
+    `voltou` do segundo é o da pilha da loja (17/12, a cinco quadros por segundo: 0,81)."""
+    p = p or pdl.Parametros(passagem_nota=0.65)
+    m = pdl._Metade(1, pdl.Grupo(300.0, 250.0, float(D), 10, 10), p)
+    m.desde = T0
+    a = pdl.Passo(T0 + timedelta(seconds=5), 1, "transitorio", 0.3, 0.0, "q1")
+    b = pdl.Passo(T0 + timedelta(seconds=9), 1, "transitorio", 0.3, 0.0, "q2", par=None if sem_par else a)
+    b.voltou = voltou
+    m.passos = [pdl.Passo(T0, 1, "comeco", 1.0, None, "q0"), a, b]
+    imagens = {f"q{i}": np.full((ALTURA, LARGURA, 3), i, np.uint8) for i in range(3)}
+    pdl._Olhar(imagens.get, JuizPorQuadro({1: primeiro, 2: segundo}), p).passagens(m)
+    return a, b
+
+
+CARNE_VISTA, QUEIJO_VISTO = _Visto("Carne", 0.70, "Carne"), _Visto("Queijo", 0.75, "Queijo")
+
+
+def test_a_passagem_pelo_juiz_desfaz_o_par_de_dois_ingredientes_diferentes():
+    a, b = _par(CARNE_VISTA, QUEIJO_VISTO)
+    assert (a.tipo, b.tipo, a.desfeita, b.desfeita) == ("passo", "passo", True, True)
+    assert (a.nome, a.nota, b.nome, b.nota) == ("Carne", 0.70, "Queijo", 0.75)
+
+
+def test_a_passagem_pelo_juiz_fica_quando_o_juiz_nao_ve_camada_nos_dois():
+    casos = {
+        "a nota do primeiro abaixo da régua (a mão e o cotovelo de 17/12: 0,55 a 0,59)": (_Visto("Bacon", 0.58, "Bacon"),
+                                                                                         QUEIJO_VISTO),
+        "o mesmo nome nos dois (o braço na beira, com o queijo de depois em volta)": (_Visto("Queijo", 0.72, "Queijo"),
+                                                                                      QUEIJO_VISTO),
+        "o primeiro não é comida (o braço no miolo)": (_Visto("mão", 0.30, "Carne"), QUEIJO_VISTO),
+        "o primeiro é o não é ingrediente do dono": (_VistoComNada("Carne", 0.80, "Carne", nada=True), QUEIJO_VISTO),
+        "o segundo é o pão de novo (a carne posta e tirada)": (CARNE_VISTA, _VistoComPao("Pão", 0.80, "Queijo",
+                                                                                         pao="Pão de dois cortes")),
+        "o segundo sem nome de ingrediente": (CARNE_VISTA, _Visto("Pão", 0.80, None)),
+    }
+    for motivo, (primeiro, segundo) in casos.items():
+        a, b = _par(primeiro, segundo)
+        assert (a.tipo, b.tipo, a.desfeita or b.desfeita) == ("transitorio", "transitorio", False), motivo
+        # o que o juiz leu fica nos dois, para a conferência ver por que ficaram
+        assert (a.nome, a.nota, b.nome, b.nota) == (primeiro.ingrediente, primeiro.nota, segundo.ingrediente,
+                                                    segundo.nota), motivo
+
+
+def test_a_passagem_pelo_juiz_so_olha_o_par_que_a_cor_juntou():
+    a, b = _par(CARNE_VISTA, QUEIJO_VISTO, sem_par=True)
+    assert (a.tipo, b.tipo, a.nome, b.nome) == ("transitorio", "transitorio", None, None)
+
+
+def test_a_passagem_pelo_juiz_fica_quando_a_cena_voltou_quase_igual():
+    # o que vem e vai devolve a cena como estava: na loja (17/12), o braço sobre o pão ainda vazio deixou a cena 0,987 igual,
+    # e o juiz leu queijo (0,647) e carne (0,776) — a nota ficou a 0,003 da régua; a trava do `voltou` segura o par
+    assert pdl.Parametros().passagem_voltou == 0.95
+    for voltou in (0.987, 0.95):
+        a, b = _par(CARNE_VISTA, QUEIJO_VISTO, voltou=voltou)
+        assert (a.tipo, b.tipo, a.desfeita or b.desfeita) == ("transitorio", "transitorio", False), voltou
+        assert (a.nome, b.nome) == ("Carne", "Queijo"), "o que o juiz leu fica nos dois"
+    # a camada nova da mesma cor nunca cai exatamente onde a de baixo estava: a pilha da loja voltou 0,81 a cinco quadros
+    # por segundo e 0,72 a um — e a beira da trava também é camada
+    for voltou in (0.949, 0.81, 0.72):
+        a, b = _par(CARNE_VISTA, QUEIJO_VISTO, voltou=voltou)
+        assert (a.tipo, b.tipo, a.desfeita, b.desfeita) == ("passo", "passo", True, True), voltou
+    # o par sem o quanto voltou (quem junta o par pela cor sempre o anota) não se desfaz às cegas
+    a, b = _par(CARNE_VISTA, QUEIJO_VISTO, voltou=None)
+    assert (a.tipo, b.tipo, a.desfeita or b.desfeita) == ("transitorio", "transitorio", False)
+
+
+def test_com_a_passagem_pelo_juiz_a_carne_posta_e_tirada_continua_passagem():
+    # a carne pousada e tirada de novo (o pão volta): o segundo do par é o pão, não ingrediente
+    tirada = [mesa()] * 4 + [mesa(maos=[MAO_1])] + [mesa(carnes=[(300, 250, 44)])] * 3 + [mesa(maos=[MAO_1])]
+    tirada += [mesa()] * 3
+    sem_juiz = ler(tirada)
+    assert contados(sem_juiz) == [(1, "transitorio", 6), (1, "transitorio", 10)]
+    # a cena voltou igual: a trava do `voltou` seguraria o par mesmo com o juiz lendo dois ingredientes
+    tirou = [s for s in sem_juiz.passos if s.tipo == "transitorio"][1]
+    assert tirou.voltou is not None and tirou.voltou >= pdl.Parametros().passagem_voltou, tirou.voltou
+    for juiz in (JuizDeMentira(), JuizQueVePao()):
+        leitura = ler(tirada, p=pdl.Parametros(passagem_nota=0.65), juiz=juiz)
+        assert contados(leitura) == [(1, "transitorio", 6), (1, "transitorio", 10)]

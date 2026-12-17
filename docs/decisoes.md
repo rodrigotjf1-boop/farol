@@ -11271,3 +11271,106 @@ linha 24 de uma vez, porque o suporte da 22 acaba em 30/04/2027 (AG0, tarefas A2
   cada uma e exige `v24.24.0`.
 - **O que a troca de linha pode afetar:** a API usa só o Fastify e o `pg`, sem módulo nativo. A tela usa o Next 15, que
   aceita o Node 24. O build e os testes de cada uma já rodam no 24.24.0 no CI.
+
+## 17/12/2026 · B0: os passos a 5 quadros por segundo, o passo só dentro do pão e a passagem pelo juiz (agente; sem migration; chaves desligadas)
+
+**O pedido:** a fase B0 da bancada pintada (aprovada em 17/12): ler mais quadros dentro da janela de cada lanche, para a
+camada coberta em menos de 2 s deixar de sumir, e o passo contar só dentro do disco do pão. O dono, 17/12: "ao perder 2 seg
+pode perder um ingrediente que entra sob outro e só identificar o de cima"; e a sujeira no inox e o papel laminado lidos
+como ingrediente.
+
+**A medida antes do código** (17/12, 05h17, loja fechada; dois trechos gravados do canal 4, de 01:08 a 01:11:30 e de
+01:31:05 a 01:34:28, no computador da loja, com a leitura de hoje e uma imitação a 5 por segundo): o quadro de um por
+segundo leva ~207 ms (é o detector do pão); o quadro só para os passos, ~45 ms (p90 61); a 5 por segundo a leitura gasta
+~0,41 s por segundo de vídeo, e a leitura dos passos de cada lanche fica 3,6 vezes mais lenta (de 4,3 para 15,5 s e de
+2,0 para 7,8 s). Ganhos: no Numero 08 voltaram o bacon, a carne de 120 g e o cheddar; a carne e o queijo alternados
+saíram na ordem; o Numero 11 com as 4 carnes. Ruído novo: a mão parada por um instante, o pedaço que assenta depois, o
+passo repetido e o recorte de dois passos do mesmo segundo gravado um por cima do outro. Ficou de fora: o queijo posto
+entre carnes empilhadas nunca fica parado — continua sem passo.
+
+**O que muda** (`agent/farol_agent/bancada_ao_vivo.py`, `passos_do_lanche.py`, `cli.py`; nada muda na nuvem):
+- a chave **`FAROL_BANCADA_PASSOS_POR_S`** ("2" a "5"; vazia, "1" ou qualquer outro valor = um por segundo, como sempre),
+  que só vale com os passos e a noite guardada ligados; o dono liga;
+- o laço do canal volta 5 vezes por segundo e a leitura decide: o quadro com 0,9 s ou mais desde o último de um por
+  segundo é o de sempre (detector, pães, lugares, noite guardada); os do meio são **leves** — só com lugar vivo na
+  bancada, só o recorte da área, numa pasta à parte (`passos-leves/`, o nome com o milésimo e `_l`), anotados nos passos
+  de cada lugar vivo (`PassosDoLanche.ver_leve`) e lidos com os outros quando o lanche termina;
+- os leves saem do disco antes do começo do lanche mais antigo em uso (vivo, esperando a volta do movido ou esperando a
+  leitura dos passos); no fim da leitura, pela linha dos passos, ao terminar a fila; os que sobraram de um processo que
+  parou, no começo do laço do canal, uma vez por processo (ERR-172, LIC-948);
+- a folga do disco: com menos de 12 GB livres, ou sem conseguir medir, nenhum leve (conferida a cada 30 s; o registro diz
+  uma vez a cada vez que falta); os passos seguem a um por segundo (ERR-156);
+- a conta do passo com os leves (`Parametros.confirma_s` e `junta_s`, em `CONFIRMA_S_LEVES` e `JUNTA_S_LEVES`): a mudança
+  só vira passo depois de igual por um tempo (a mão parada por um instante não conta), e o pedaço que assenta logo
+  depois, encostado no último passo e quase todo fora dele, entra nesse passo;
+- o recorte do passo leva o milésimo no nome (dois passos da mesma metade no mesmo segundo); a hora do `passos.json`
+  segue no segundo (o contrato da nuvem não muda);
+- o resumo da leitura ganha `leves`, `msPorLeve` e `levesSemFolga`, e o registro do agente diz "e os passos a N por
+  segundo";
+- a chave **`FAROL_BANCADA_SO_DENTRO_DO_PAO`** (o passo só dentro do pão; o 9 do cabeçalho de `passos_do_lanche.py`; só
+  com os passos e a noite guardada): do que chegou, a parte dentro do disco do PÃO (não o da janela, que é maior); com
+  menos de `DENTRO_DO_PAO` (0,4) dentro, não é passo — o reflexo do papel laminado e a sujeira do inox em volta —, entra
+  no estado da metade (o que vem depois compara com ele) e vai em `foraDoPao` no `passos.json` (sem recorte) e no evento;
+  a fatia que passa da borda continua passo; o pedaço que assenta junto do último passo entra nele mesmo fora do pão;
+- a chave **`FAROL_BANCADA_PASSAGEM_PELO_JUIZ`** (o 10 do cabeçalho; só com o juiz de ingrediente): o par que a cor juntou
+  como passagem (o que chegou cobre o passo anterior e volta à cor de antes dele) volta a ser passo quando o juiz vê
+  ingrediente nos dois (comida, nem "não é ingrediente" nem pão), o primeiro com nota ≥ `PASSAGEM_NOTA` (0,65), nomes
+  diferentes e a cena SEM voltar quase igual (`voltou` abaixo de `Parametros.passagem_voltou`, 0,95 — o que vem e vai
+  devolve a cena como estava; a camada nova da mesma cor nunca cai exatamente onde a de baixo estava) — a carne → queijo →
+  carne → queijo deixa de perder o meio (ERR-173, LIC-949); o braço (nota 0,55–0,59 na medida, e a cena de volta 0,987
+  igual), o papel do embrulho e a carne posta e tirada continuam passagem; `passagemDesfeita` no passo e
+  `passagensDesfeitas` no evento;
+- para medir as réguas com dado da loja, todo passo leva no `passos.json` o `dentro` (do que chegou, quanto caiu dentro
+  do pão), o `voltou` (quanto voltou à cor de antes do passo anterior, quando os dois se cobrem) e o `encaixe` (onde o
+  estado assentado coube no quadro que confirmou o passo) — este último para medir o braço liso que puxa o encaixe para
+  a borda da folga (ERR-174, em aberto).
+
+**O que fica igual:** sem as chaves, tudo (os mesmos passos e os mesmos nomes de recorte, conferidos por teste; os campos
+novos só se somam ao `passos.json`, e a nuvem copia só os de sempre); com elas, o detector, os pães, os lugares, a noite
+guardada (`paradas.csv` e `recortes/`), a identificação e o que sobe à nuvem.
+
+**A medida do código novo** (17/12, 07h28 às 08h10, loja fechada; os mesmos dois trechos, relidos do disco no computador
+da loja, com o juiz da loja — 31 ingredientes, olho duplo, o pão e o "não é ingrediente" ligados; 9 jeitos de ler e, por
+fim, a combinação escolhida): sem as chaves, os 5 por segundo repetiram a primeira medida. Passos e passagens de cada
+lanche:
+
+| lanche | 1 por segundo | 5 por segundo | 5 por segundo + régua 0,4 + juiz (a escolhida) |
+| --- | --- | --- | --- |
+| 1º trecho, lugar 1 | 6 e 2 | 15 e 2 | 15 e 2 |
+| 1º trecho, lugar 2 | 5 e 0 | 7 e 0 | 7 e 0 (1 fora do pão) |
+| 2º trecho, lugar 1 | 2 e 2 | 4 e 2 | 6 e 0 (1 par desfeito) |
+| 2º trecho, lugar 2 | 0 e 0 | 2 e 2 | 2 e 2 |
+
+- a pilha (2º trecho, lugar 1, metade de baixo; de verdade, carne 31:46 → cheddar 31:58 → carne 32:05 → cheddar 32:10):
+  a escolhida leu carne 31:46 → carne 31:52,6 → cheddar 31:57,4 → carne 32:04,8 → cheddar 32:11 — as 4 camadas na
+  ordem e uma carne a mais, pequena (0,115 do disco; pelo jeito de montar que o dono contou, a de baixo à mostra quando a
+  de cima é levantada [confirmar na conferência]); a 1 por segundo com o juiz, só cheddar 31:59 → carne 32:06 →
+  cheddar 32:11. O par desfeito: a carne de 32:04,8 (nota 0,714) e o cheddar de 32:11 (`voltou` 0,81; a 1 por segundo,
+  0,72);
+- a régua do pão: a 0,4 saiu só o que não era passo (um vazio com 13% dentro); a 0,5, também um ovo pequeno repetido
+  (44%); a 0,6, uma carne de 56 g de verdade (53%), o cotovelo de 10:38 (59%) e outro vazio. A carne de verdade com o
+  encaixe na borda da folga chegou com 52% a 58% dentro (ERR-174) — a régua ficou em **0,4** até a correção do encaixe;
+- a passagem pelo juiz: desfez a pilha e manteve o papel do embrulho (notas 0,48 e 0,24); o par do braço sobre o pão
+  ainda vazio do 1º trecho (o juiz leu cheddar aos 09:43,2, nota 0,647, e carne de 120 g aos 09:47,2, 0,776) ficou
+  passagem só porque a nota do primeiro passou 0,003 abaixo da régua — com a cena de volta **0,987** igual. Daí a trava
+  do `voltou` (0,95): na escolhida, o par continua passagem;
+- os leves: 0,8 s para confirmar e 0,5 s para juntar o pedaço que assenta; sem juntar (0 s), um passo a mais em cada um
+  dos 4 lanches (a carne de 31:46 repetida aos 31:46,8);
+- o que continua: a mão lida como bacon aos 10:04,8 (nota 0,553) conta como passo — o "não é ingrediente" marcado pelo
+  dono a tira —, e nomes repetidos na mesma metade (bacon 3 vezes, anel de cebola 4, ovo 4), para a contagem por família
+  da B1 (BA-10);
+- o custo: cada trecho de ~3,5 min de vídeo levou 90 a 95 s na escolhida (o quadro de um por segundo ~216 ms, o leve
+  ~12 ms, a leitura dos passos de cada lanche até 16 s), contra 64 a 66 s a 1 por segundo; a passagem pelo juiz soma
+  menos de 1 s por trecho;
+- o encaixe na borda da folga ((−12, 12) e (12, −12), trocando de canto na mesma metade) apareceu em quase todo passo da
+  pilha e, no 1º trecho, desde 10:38 — confirmado na loja (ERR-174); a correção espera a medida das noites.
+
+**Como foi conferido:** os dois arquivos de teste da bancada (`test_passos_do_lanche.py`, 69, e `test_bancada_ao_vivo.py`,
+132 — com a pilha do Numero 11, o anel em volta do pão, a fatia que passa da borda, o par que o juiz desfaz, o que ele
+mantém e a trava do `voltou`, as chaves e o `passos.json`), a suíte inteira do agente (2.420 testes: 2.419 passaram,
+1 pulado) e a medida acima.
+
+**O que falta:** trocar o pacote na loja (com o "pode" do dono) e ligar as chaves; o "não é ingrediente" com o inox, a
+sujeira, o papel laminado, a mão e o braço é marcação do dono na conferência (a base da loja já tem 1.384 exemplos, e o
+juiz os usa com `FAROL_BANCADA_NADA_NO_JUIZ`); a correção do encaixe (ERR-174), depois de medir o `encaixe` das noites; a
+hora com o milésimo no `passos.json`, quando a B1 precisar; e as fases B1 a B4.
