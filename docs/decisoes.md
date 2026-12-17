@@ -11258,3 +11258,16 @@ melhoria da imagem).
 **Como foi conferido:** o protótipo num Chrome sem janela, 30 situações × 16 larguras × 2 temas com o movimento parado
 (960 medidas, nenhuma rolagem para o lado, texto cortado ou contraste abaixo de 4,5:1; o pior, 4,53:1) e o roteiro de
 cliques e teclado, 37 de 37. Nenhuma imagem da loja no protótipo: a bancada é desenhada.
+
+## 17/12/2026 · Node 24.24.0 exato: a versão de segurança do Node de 07/12/2026 e a saída da linha 22 (CI e imagens; sem migration)
+
+O Node.js publicou em 07/12/2026 versões de segurança nas três linhas com suporte: 22.24.0, 24.24.0 e 26.15.0
+(nodejs.org). Elas incluem as de 10/11/2026 (22.23.5 e 24.22.3). Em vez de subir dentro da linha 22, o Farol passa para a
+linha 24 de uma vez, porque o suporte da 22 acaba em 30/04/2027 (AG0, tarefas A24 e A40).
+
+- **O que mudou:** os quatro `FROM` (api e web, na montagem e na imagem final) passam a `node:24.24.0-alpine`, e os dois
+  `node-version` do CI passam a `'24.24.0'`.
+- **A prova continua no CI:** cada trabalho de Node confere o `node -v`. A montagem das imagens roda `node -v` dentro de
+  cada uma e exige `v24.24.0`.
+- **O que a troca de linha pode afetar:** a API usa só o Fastify e o `pg`, sem módulo nativo. A tela usa o Next 15, que
+  aceita o Node 24. O build e os testes de cada uma já rodam no 24.24.0 no CI.
