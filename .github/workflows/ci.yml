@@ -96,7 +96,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -e ".[dev]"
+      # O pip exato, e as dependências do agente só de versão publicada há mais de 3 dias, a mesma espera do Dependabot
+      # (LIC-941). O --uploaded-prior-to existe desde o pip 26.0; pip sem ele recusa o comando em vez de ignorar.
+      - name: Dependências do agente (só versão com mais de 3 dias)
+        run: |
+          python -m pip install "pip==26.3.1"
+          CORTE="$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Só versão publicada antes de $CORTE"
+          python -m pip install --uploaded-prior-to="$CORTE" -e ".[dev]"
       # Decodificador Brotli no Python (boletim de 21/10/2026): o agente não pede `Brotli` nem `brotlicffi`; com um
       # deles instalado, httpx e urllib3 passariam a pedir e descompactar respostas `br`. Diz se algum entrou.
       - run: pip list 2>/dev/null | grep -i -E "^(brotli|brotlicffi) " || echo "sem Brotli e sem brotlicffi no ambiente do agente"
