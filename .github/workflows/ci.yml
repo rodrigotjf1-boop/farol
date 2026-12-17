@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# O token do GitHub em cada job só lê o repositório, e nenhum checkout guarda a credencial no .git do executor (AG0,
+# A27: o zizmor confere). As ações vêm presas pelo commit, com a versão no comentário; o Dependabot as atualiza (A28).
+permissions:
+  contents: read
+
 jobs:
   api:
     name: api (node + postgres)
@@ -16,9 +21,11 @@ jobs:
     # Postgres de verdade, com pgvector, porque SQL em string não se
     # confere lendo. O join desta API atravessa quatro tabelas e a coluna
     # que eu supus que existia não existia — foi o banco que disse.
+    # A imagem vem presa pela impressão digital (A29): a "pg17" solta trocava de pgvector sem aviso. Esta é a
+    # 1.0.0-pg17 de 08/12/2026, a mesma que a "pg17" apontava; trocar é escolher a nova e a impressão dela.
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
         env:
           POSTGRES_USER: farol
           POSTGRES_PASSWORD: farol
@@ -34,10 +41,12 @@ jobs:
       DATABASE_URL: postgres://farol:farol@localhost:5432/farol
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Versão EXATA (boletim do Node de 21/10/2026: Brotli e eMudhra): "22" pegaria a que estiver guardada no
       # executor. A mesma das imagens (api/Dockerfile e web/Dockerfile).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.4'
           cache: npm
@@ -60,8 +69,10 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.4'
           cache: npm
@@ -79,8 +90,10 @@ jobs:
       run:
         working-directory: agent
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: pip install -e ".[dev]"
@@ -93,7 +106,9 @@ jobs:
     name: imagem docker
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # O contexto é a RAIZ do repo de propósito: a imagem leva
       # database/migrations junto. Construir aqui pega quebra de Dockerfile
       # antes do deploy, não depois — o EasyPanel faz auto-deploy da main.
@@ -109,3 +124,44 @@ jobs:
             test "$versao" = "v22.23.4"
             docker run --rm "$imagem" sh -c 'apk info -e brotli-libs || echo "sem brotli-libs"'
           done
+
+  # Segredo nos commits novos e erro nos próprios workflows (AG0, A27), a cada envio. O gitleaks lê só o que o envio
+  # trouxe: desde o commit de antes do envio; no PR novo ou com a história reescrita, desde onde o ramo saiu da main.
+  # As duas ferramentas vêm presas: o gitleaks pela soma do arquivo, o zizmor pela impressão digital da imagem.
+  seguranca:
+    name: segredos e os workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Segredos nos commits novos (gitleaks 8.30.1)
+        env:
+          ANTES: ${{ github.event.before }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          if [ -n "$ANTES" ] && [ -n "${ANTES//0/}" ] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            BASE="$ANTES"
+          else
+            BASE="$(git merge-base origin/main HEAD)"
+          fi
+          if [ "$BASE" = "$(git rev-parse HEAD)" ]; then
+            echo "Nenhum commit novo neste envio."
+            exit 0
+          fi
+          echo "Commits conferidos: $(git rev-list --count "$BASE..HEAD")"
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --exit-code 1 --log-opts="$BASE..HEAD" .
+
+      - name: Workflows do GitHub (zizmor 1.30.1)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          docker run --rm -e GH_TOKEN -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          ghcr.io/zizmorcore/zizmor@sha256:a2eb396d886c053073405c7a980f2139ba2248ec172243cfa3841e57196e8101
+          --format=github .github/workflows
