@@ -4,10 +4,11 @@
 // O protótipo aprovado pelo dono em 17/12/2026 (`mockups/farol-bancada-pintada.html`,
 // "Gaveta do lanche", decisões BA-1 a BA-10). Aqui fica o que a tela decide:
 //
-//   • a COR de cada ingrediente (BA-3): a paleta fixa de 12, na ordem do
-//     cadastro (a ordem em que a base de fichas traz os ingredientes). Na B1
-//     a cor NÃO se guarda: sai da ordem, sempre igual para a mesma base. O
-//     pão, o papel, o lanche fechado e o "não é ingrediente" têm cor fixa;
+//   • a COR de cada ingrediente (BA-3): a paleta fixa de 12. Desde a B2 a
+//     API manda a cor de cada um (`cores`: a escolhida na gaveta do
+//     ingrediente, senão a automática — `api/src/cor-e-meta.ts`); sem ela,
+//     a ordem do cadastro, como na B1. O pão, o papel, o lanche fechado e o
+//     "não é ingrediente" têm cor fixa;
 //   • o que o Farol VIU no lanche: o nome de cada passo (a resposta de quem
 //     confere, senão a leitura), em chaves de ingrediente das fichas;
 //   • o que BATE com os pedidos abertos no KDS: o item bate quando o que o
@@ -82,18 +83,23 @@ export type Vocabulario = {
   lanches: string[];
 };
 
-type DoLanche = Pick<LancheParaConferir, 'ingredientes' | 'outrosNomes' | 'naoSeVe' | 'lanchesDoIngrediente' | 'produtos' | 'familias'>;
+type DoLanche = Pick<LancheParaConferir, 'ingredientes' | 'outrosNomes' | 'naoSeVe' | 'lanchesDoIngrediente' | 'produtos' | 'familias' | 'cores'>;
+
+/** A cor da paleta pela id (a que a API guarda); nula = id que a paleta não tem. */
+export const corDaPaleta = (id: string | null | undefined): (Cor & { id: string; nome: string }) | null => PALETA.find((p) => p.id === id) ?? null;
 
 export function vocabularioDo(d: DoLanche): Vocabulario {
   const nomeDe = new Map<string, string>();
   for (const n of d.ingredientes) if (!nomeDe.has(chave(n))) nomeDe.set(chave(n), n);
   const naoSeVe = new Set(d.naoSeVe.map(chave));
-  // BA-3: a paleta na ordem do cadastro, só para o que se vê de cima e não é pão; passou de 12, repete
+  // BA-3: a cor que a API manda (B2: a escolhida, senão a automática, que evita a dos ingredientes dos mesmos lanches).
+  // Sem ela (a API de antes da B2), a paleta na ordem do cadastro; passou de 12, repete. O pão e o que não se vê, nunca
+  const daApi = d.cores ? new Map(Object.entries(d.cores).map(([n, id]) => [chave(n), corDaPaleta(id)])) : null;
   const cor = new Map<string, Cor>();
   for (const k of nomeDe.keys()) {
     if (ehPaoK(k) || naoSeVe.has(k)) continue;
-    const p = PALETA[cor.size % PALETA.length]!;
-    cor.set(k, { c: p.c, t: p.t });
+    const p = daApi ? daApi.get(k) : PALETA[cor.size % PALETA.length]!;
+    if (p) cor.set(k, { c: p.c, t: p.t });
   }
   const fichaDe = new Map<string, string[]>();
   for (const [ingrediente, onde] of Object.entries(d.lanchesDoIngrediente ?? {})) {

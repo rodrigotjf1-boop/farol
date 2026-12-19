@@ -44,6 +44,7 @@ import {
   comecos,
   conferiveis,
   ehPao,
+  faltamPorPasso,
   NOTA_ALTA,
   NOTA_MEDIA,
   semRespostas,
@@ -51,7 +52,7 @@ import {
   type RespostaDoPasso,
   type RespostasPorPasso,
 } from './passos-puros';
-export { certezaDa, comecos, conferiveis, ehPao, NOTA_ALTA, NOTA_MEDIA, semRespostas };
+export { certezaDa, comecos, conferiveis, ehPao, faltamPorPasso, NOTA_ALTA, NOTA_MEDIA, semRespostas };
 export type { Certeza, RespostaDoPasso, RespostasPorPasso };
 const CERTEZA: Record<Certeza, [Tom, string]> = {
   alta: ['ok', 'certeza alta'],
@@ -154,16 +155,6 @@ export function vistosPorPasso(etapas: EtapaDoLanche[], r: RespostasPorPasso, pa
   return conta;
 }
 
-/** Quantas respostas faltam: cada passo sem resposta (ou "era outro" sem o nome) e o pão. */
-export function faltamPorPasso(etapas: EtapaDoLanche[], r: RespostasPorPasso): number {
-  const passos = conferiveis(etapas).filter((i) => {
-    const x = r.passos[i];
-    return !x?.v || (x.v === 'outro' && !x.nome.trim());
-  }).length;
-  const pao = comecos(etapas).length > 0 && !(r.pao.v === 'certo' || (r.pao.v === 'outro' && r.pao.nome.trim())) ? 1 : 0;
-  return passos + pao;
-}
-
 // ───────────────────────── a tela ─────────────────────────
 
 export function PassosDoLanche({
@@ -178,10 +169,13 @@ export function PassosDoLanche({
   horaDe,
   aoAbrirRecorte,
   dicaDoPasso,
+  naMeta,
 }: {
   id: string;
   etapas: EtapaDoLanche[];
   pecas: number | null;
+  /** B2: os passos que a conferência não cobra (lidos como um ingrediente na meta): levam a marca "na meta". */
+  naMeta?: ReadonlySet<number>;
   /** A dica do passo cujo ingrediente só um lanche tem ("Só vai no Numero 08", 06/11/2026); `destaque` = a borda acesa. */
   dicaDoPasso?: (i: number) => { texto: ReactNode; destaque: boolean } | null;
   /** Os pães das fichas, para "Era outro". */
@@ -301,6 +295,7 @@ export function PassosDoLanche({
                 aoEscolher={(nome) => mudarPasso(i, () => ({ v: 'outro', nome }))}
                 aoAbrir={() => aoAbrirRecorte(i)}
                 dica={dicaDoPasso?.(i) ?? null}
+                naMeta={!!naMeta?.has(i)}
               />
             ))}
           </ol>
@@ -360,6 +355,7 @@ function CartaoDoPasso({
   aoEscolher,
   aoAbrir,
   dica = null,
+  naMeta = false,
 }: {
   id: string;
   e: EtapaDoLanche;
@@ -370,6 +366,8 @@ function CartaoDoPasso({
   aoEscolher: (nome: string) => void;
   aoAbrir: () => void;
   dica?: { texto: ReactNode; destaque: boolean } | null;
+  /** B2: o ingrediente deste passo está na meta: o passo não é cobrado (responder ainda vale). */
+  naMeta?: boolean;
 }) {
   const vazio = e.tipo === 'vazio';
   const c = certezaDa(e);
@@ -418,6 +416,14 @@ function CartaoDoPasso({
         </p>
         <p className="break-words text-[13.5px]">
           {leitura} <Chip tom={tom}>{texto}</Chip>
+          {naMeta && !x?.v && (
+            <>
+              {' '}
+              <span data-passo-na-meta title="O ingrediente está na meta: este passo não é cobrado. Responder ainda vale.">
+                <Chip tom="ok">na meta · não é cobrado</Chip>
+              </span>
+            </>
+          )}
         </p>
         <div role="group" aria-label={`O passo das ${hora}`} className="flex flex-wrap gap-1.5">
           {vazio ? (

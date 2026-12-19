@@ -38,6 +38,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
 import { autenticarAgente, ErroDeAuth } from '../auth.js';
+import { ACERTO_NA_JANELA, CONFERE_UM_EM, coresDosIngredientes, ITENS_DA_LOJA, JANELA, juntarItens, META_PADRAO, metaQueVale, naMeta, type ItemDoBanco } from '../cor-e-meta.js';
 import { lerBase, type Base } from '../fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase } from '../ingredientes.js';
 import { conferenciaQueConta, outrosNomesDaLoja } from '../outros-nomes.js';
@@ -47,6 +48,7 @@ import { estudarFichas } from '../estudo-das-fichas.js';
 import {
   acertouOPalpite,
   aprendizado,
+  aprendizadoRecente,
   contaComoEvidencia,
   curvaDoPalpite,
   DIAS_DOS_QUADROS,
@@ -391,7 +393,9 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         [id],
       ),
       pool.query<{ id: string; situacao: string; leitura: { etapas: EtapaLida[] }; resposta: Conferencia; produto: string | null }>(
-        `select id, situacao, leitura, resposta, produto from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null`,
+        // do mais novo para o mais antigo: o "reconhece N dos últimos 50" (B2) conta da frente
+        `select id, situacao, leitura, resposta, produto from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null
+          order by conferido_em desc nulls last, id`,
         [id],
       ),
       // as bancadas que se gravam: os canais do gravador desta loja (A21, fatia T3)
@@ -411,6 +415,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
       sugestoesDaLoja(id, loja.base),
     ]);
     const naTela = lanches.rows.map((l) => paraTela(l, loja.base, loja.invisiveis));
+    const ensinados = conferidos.rows.map((c) => ({ etapas: c.leitura?.etapas ?? [], conferencia: conferenciaQueConta(c.resposta, sugestoes.outros) }));
     // a fila: a dúvida primeiro, depois a hora. O lanche SEM LEITURA (nenhuma etapa lida — sem palpite, sem o que ensinar
     // ao juiz) vai para o fim: no topo ele empurrava para baixo os que ensinam (o dono, 28/10/2026: "3 ok")
     const ordem = (m: string) => MOTIVOS.indexOf(m as (typeof MOTIVOS)[number]);
@@ -479,7 +484,11 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         acertou: contas.rows[0].acertou as number,
       },
       // o outro nome conta como o ingrediente das fichas a que foi juntado (migration 053)
-      aprendizado: aprendizado(conferidos.rows.map((c) => ({ etapas: c.leitura?.etapas ?? [], conferencia: conferenciaQueConta(c.resposta, sugestoes.outros) }))),
+      aprendizado: aprendizado(ensinados),
+      /** O mesmo, só nos últimos `bancada.janela` lanches conferidos com cada ingrediente (B2: a meta). */
+      recentes: aprendizadoRecente(ensinados, JANELA),
+      /** A régua da meta de cada ingrediente (B2, `cor-e-meta.ts`): a tela diz "na meta" com os mesmos números. */
+      bancada: { janela: JANELA, acerto: ACERTO_NA_JANELA, confereUmEm: CONFERE_UM_EM, metaPadrao: META_PADRAO },
       // em que passo o palpite acerta (A24, fase F2): o palpite refeito passo a passo, com as fichas de hoje
       curva: curvaDoPalpite(conferidos.rows.map((c) => ({ etapas: c.leitura?.etapas ?? [], produto: c.produto })), loja.base, loja.invisiveis),
     };
@@ -511,6 +520,35 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
     const daBase = ingredientesDaBase(loja.base);
     const onde = ondeCadaIngredienteEntra(loja.base);
     const familias = familiasDoEstudo(estudo, loja.base);
+    // B2: a cor de cada ingrediente no vídeo e os que estão na meta — a mesma conta da lista dos ingredientes
+    const [itens, outros] = await Promise.all([pool.query<ItemDoBanco>(ITENS_DA_LOJA, [l.loja_id]).then((x) => x.rows), outrosNomesDaLoja(pool, l.loja_id)]);
+    const juntos = juntarItens(daBase, itens, outros);
+    const cores = coresDosIngredientes(daBase, juntos);
+    const comOsExemplos = daBase.filter((i) => {
+      const j = juntos(i.nome);
+      return !!cores.get(chaveDoIngrediente(i.nome)) && !!j && j.exemplos >= metaQueVale(j.metaSalva);
+    });
+    // os conferidos só se leem quando algum ingrediente já tem os exemplos da meta
+    let naMetaAgora: string[] = [];
+    if (comOsExemplos.length) {
+      const conf = await pool.query<{ leitura: { etapas: EtapaLida[] } | null; resposta: Conferencia }>(
+        `select leitura, resposta from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null
+          order by conferido_em desc nulls last, id`,
+        [l.loja_id],
+      );
+      const recentes = aprendizadoRecente(
+        conf.rows.map((c) => ({ etapas: c.leitura?.etapas ?? [], conferencia: conferenciaQueConta(c.resposta, outros) })),
+        JANELA,
+      );
+      const porChave = new Map(Object.entries(recentes).map(([n, a]) => [chaveDoIngrediente(n), a]));
+      naMetaAgora = comOsExemplos
+        .filter((i) => {
+          const j = juntos(i.nome)!;
+          const a = porChave.get(chaveDoIngrediente(i.nome)) ?? { presente: 0, reconheceu: 0 };
+          return naMeta({ exemplos: j.exemplos, meta: metaQueVale(j.metaSalva), ...a });
+        })
+        .map((i) => i.nome);
+    }
     return {
       ...paraTela(l, loja.base, loja.invisiveis),
       gravacao: { id: l.gravacao_id, inicio: l.gravacao_inicio, fim: l.gravacao_fim, origem: l.gravacao_origem },
@@ -547,8 +585,15 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
        * Os outros nomes (migration 053): a chave do nome que quem configura juntou a um ingrediente das fichas → o
        * ingrediente. Quem escrever o outro nome de novo na conferência ouve "é o 'Blend da casa' das fichas".
        */
-      outrosNomes: Object.fromEntries(await outrosNomesDaLoja(pool, l.loja_id)),
+      outrosNomes: Object.fromEntries(outros),
       naoSeVe: [...loja.invisiveis],
+      /** B2: a cor de cada ingrediente no vídeo (o nome da ficha → a id da cor). Sem cor: o pão e o que não se vê. */
+      cores: Object.fromEntries(daBase.flatMap((i) => {
+        const c = cores.get(chaveDoIngrediente(i.nome));
+        return c ? [[i.nome, c] as const] : [];
+      })),
+      /** B2: os ingredientes na meta — a conferência deixa de cobrar o passo deles e confere 1 em 20. */
+      naMeta: naMetaAgora,
     };
   });
 

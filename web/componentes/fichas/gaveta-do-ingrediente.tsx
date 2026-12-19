@@ -21,8 +21,9 @@
 // são — ou ser apagadas. Juntar nunca descarta foto: passando do máximo, a
 // API recusa e diz quantas tirar.
 //
-// O que ainda não tem serviço não aparece: os exemplos da bancada e o
-// reconhecimento chegam com o treinamento (fatias T4 e T5).
+// Aberta pela aba Ingredientes do treinamento (B2, migration 066), ganha
+// a cor no vídeo, a meta e o andamento (`treino/cor-e-meta-do-ingrediente`);
+// em Fichas, fica como era.
 // =====================================================================
 
 import { Camera, ChevronLeft, ImagePlus, Info, TriangleAlert, X } from 'lucide-react';
@@ -35,6 +36,7 @@ import { Botao } from '@/componentes/ui/botao';
 import { AJUDA, ROTULO } from '@/componentes/ui/campo';
 import { Alerta, Chip, Liga } from '@/componentes/ui/pecas';
 import { Dialogo, Gaveta } from '@/componentes/ui/sobreposto';
+import { CorEMetaDoIngrediente, type DaBancada } from '@/componentes/treino/cor-e-meta-do-ingrediente';
 import { ErroDaApi, ingredientesApi, type FotoDoIngrediente, type IngredienteDaLoja, type IngredientesDaLoja } from '@/lib/api';
 
 export type Orfao = IngredientesDaLoja['orfaos'][number];
@@ -94,7 +96,13 @@ export function GavetaDoIngrediente({
   voltarPara,
   aoMudar,
   aoFechar,
+  bancada,
 }: {
+  /**
+   * B2: aberta pela aba Ingredientes do treinamento — a cor no vídeo, a meta e o andamento (`cor-e-meta-do-ingrediente`).
+   * Ausente (em Fichas): a gaveta fica como era.
+   */
+  bancada?: DaBancada;
   lojaId: string;
   /** O relógio da loja: é nele que a foto diz "hoje, 10:12". */
   fuso: string;
@@ -117,6 +125,8 @@ export function GavetaDoIngrediente({
   const [tirando, setTirando] = useState<FotoDoIngrediente | null>(null);
   const [apagando, setApagando] = useState(false);
   const [destino, setDestino] = useState('');
+  // o rodapé da gaveta da bancada diz o que foi gravado por último (a cor e a meta gravam na hora)
+  const [gravado, setGravado] = useState<string | null>(null);
 
   const orfao = alvo.tipo === 'orfao' ? alvo.orfao : null;
   const ingrediente = alvo.tipo === 'ingrediente' ? alvo.ingrediente : null;
@@ -213,6 +223,11 @@ export function GavetaDoIngrediente({
       aoFechar={aoFechar}
       rodape={
         <>
+          {bancada && ingrediente && (
+            <p className="min-w-0 flex-1 text-[13px] text-farol-suave" role="status" data-gravado>
+              {gravado ?? 'Grava na hora, como as fotos.'}
+            </p>
+          )}
           {voltarPara && (
             <Botao onClick={voltarPara.aoVoltar} disabled={ocupado !== null}>
               <ChevronLeft className="h-[16px] w-[16px]" aria-hidden />
@@ -245,6 +260,19 @@ export function GavetaDoIngrediente({
           <Alerta tom="critico" icone={TriangleAlert} papel="alert">
             {erro}
           </Alerta>
+        )}
+
+        {/* ───────────── B2: a cor no vídeo, a meta e o andamento ───────────── */}
+        {ingrediente && bancada && (
+          <CorEMetaDoIngrediente
+            lojaId={lojaId}
+            ingrediente={ingrediente}
+            bancada={bancada}
+            podeConfigurar={podeConfigurar}
+            ocupadoFora={ocupado !== null}
+            aoMudar={aoMudar}
+            aoGravar={setGravado}
+          />
         )}
 
         {/* ───────────── as fotos ───────────── */}

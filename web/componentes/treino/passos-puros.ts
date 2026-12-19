@@ -27,3 +27,17 @@ export const ehPao = (nome: string) => chaveDoIngrediente(nome).startsWith('pao'
 export type RespostaDoPasso = { v: 'certo' | 'outro' | 'nada' | null; nome: string };
 export type RespostasPorPasso = { pao: { v: 'certo' | 'outro' | null; nome: string }; passos: Record<number, RespostaDoPasso> };
 export const semRespostas = (): RespostasPorPasso => ({ pao: { v: null, nome: '' }, passos: {} });
+
+/**
+ * Quantas respostas faltam: cada passo sem resposta (ou "era outro" sem o nome) e o pão. `naMeta`: os passos que a
+ * conferência não cobra (B2, `passosNaMeta`) — sem resposta, não faltam.
+ */
+export function faltamPorPasso(etapas: EtapaDoLanche[], r: RespostasPorPasso, naMeta: ReadonlySet<number> = new Set()): number {
+  const passos = conferiveis(etapas).filter((i) => {
+    const x = r.passos[i];
+    if (!x?.v && naMeta.has(i)) return false;
+    return !x?.v || (x.v === 'outro' && !x.nome.trim());
+  }).length;
+  const pao = comecos(etapas).length > 0 && !(r.pao.v === 'certo' || (r.pao.v === 'outro' && r.pao.nome.trim())) ? 1 : 0;
+  return passos + pao;
+}

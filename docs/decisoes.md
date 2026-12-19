@@ -11459,3 +11459,75 @@ automático é a B3, que nasce desligada).
 **O que falta:** a B2 (a cor e a meta do ingrediente, 1 migration), a B3 (o treino automático na loja, pacote novo,
 desligado até o dono ligar) e a B4; conferir com dado real da loja o combo, as escolhas e a ordem das cores
 (divergências 12 e 13).
+
+## 19/12/2026 · B2: a cor e a meta de cada ingrediente (API + console; migration 066)
+
+**O pedido:** a fase B2 da bancada pintada (protótipo aprovado em 17/12, BA-3 e BA-4): cada ingrediente com a cor que
+pinta a caixa dele no vídeo da bancada, a meta de exemplos e o andamento até ela; na meta, o Farol para de perguntar o
+ingrediente e confere 1 em 20. O dono, 18/12: "enquanto isso aplicamos o novo método que aprovamos".
+
+**O que muda na API** (migration 066, `api/src/cor-e-meta.ts`):
+- **`base_conhecimento.cor`** (uma das 12 da paleta; nula = a automática) e **`base_conhecimento.meta`** (nula = 100),
+  com as conferências no banco (`base_conhecimento_cor_da_paleta`, `base_conhecimento_meta_cabe`, 10 a 1000);
+- **a cor automática olha os vizinhos**: na ordem das fichas, cada ingrediente pega a cor da paleta menos usada entre os
+  que já têm cor e dividem um lanche com ele (pela ficha ou como adicional); no empate, a primeira da paleta. A cor
+  escolhida vale como escolhida e não empurra as outras; o pão e o que não se vê de cima ficam sem cor;
+- **a lista de ingredientes** (`GET /v1/lojas/:id/ingredientes`) traz `cor`, `corEscolhida`, `meta` e as `metas` que se
+  podem escolher (50, 100, 120, 150 e 200);
+- **`PUT /v1/lojas/:id/ingredientes/cor`** e **`PUT /v1/lojas/:id/ingredientes/meta`**: só quem configura a loja (403),
+  o valor exato da lista (422 — nada de texto no lugar do número nem cor com maiúscula), 404 a loja ou o ingrediente que
+  não existe, 409 o pão (a ficha decide) e 409 o que não se vê de cima; o nome casa sem maiúscula nem espaço, e a meta
+  100 grava nula;
+- **a meta**: os exemplos da bancada chegam à meta **e** o ingrediente foi reconhecido em 45 dos últimos 50 lanches
+  conferidos com ele (os mais novos, `conferido_em desc`); a lista do treino traz o andamento de cada um (`recentes`:
+  presente e reconhecido nos últimos 50) e os exemplos da bancada (`bancada`), e o detalhe do lanche traz as `cores` e
+  quais ingredientes estão `naMeta`.
+
+**O que muda no console** (Lojas › Treinamento):
+- **a aba Ingredientes**: cada um com a etiqueta da cor, "Exemplos: N de M" com a barra (e "(T ao todo)" quando passa), a
+  situação (aprendendo, na meta, sem exemplo, não se vê de cima) e o detalhe ("reconhece 46 dos últimos 50", "falta
+  chegar a 9 em 10"), e os filtros Todos, Aprendendo, Na meta, Sem exemplo e Sem foto com a contagem;
+- **a gaveta do ingrediente** ganha, em cima das partes de hoje, a cor (as 12 em grupo de opções; a cor repetida avisa
+  "{Cor} já pinta {ingredientes}, nos mesmos lanches…"), "Como aparece" (a primeira foto com a caixa na cor), a meta
+  ("Exemplos para a meta") e o andamento; grava na hora, com o aviso "Cor guardada" / "Meta guardada";
+- **a conferência por passos**: o passo lido com certeza alta, um candidato só, de um ingrediente na meta (ou de um nome
+  dele) sai do "Faltam N" e mostra "na meta · não é cobrado"; 1 em 20 desses passos continua cobrado, sorteado pelo
+  lanche e pelo passo (o mesmo lanche sorteia sempre o mesmo passo);
+- o vídeo pintado usa a cor de cada ingrediente que a API manda (sem ela, a ordem da B1);
+- o pão sai da lista e vai para "Na bancada, além dos ingredientes".
+
+**O que fica igual:** nada muda na loja nem no agente; quem nunca mexeu fica com a cor automática e a meta de 100; a
+conferência continua gravando todos os passos (o que não é cobrado só não conta no "Faltam").
+
+**As divergências do protótipo** (7):
+1. o pão não aparece na lista (a cor dele é fixa e a ficha decide); fica em "Na bancada, além dos ingredientes". O papel
+   não aparece em lugar nenhum;
+2. a cor automática olha os vizinhos (BA-3 dizia "na ordem do cadastro"): na ordem pura, dois ingredientes do mesmo
+   lanche podiam sair com cores parecidas; substitui a ordem da B1 (divergência 13 da B1);
+3. "em uso" na cor quer dizer "nos mesmos lanches": a mesma cor num ingrediente de outro lanche não avisa;
+4. no grupo das cores, as setas só movem o foco; grava o clique, o Espaço ou o Enter (nada se grava só de passar);
+5. o selo "na meta" fica nos cartões dos passos, não na fila pintada em cima do vídeo;
+6. "Como aparece" usa a primeira foto de verdade do ingrediente (o protótipo tinha um desenho);
+7. tocar na cor que já vale não grava nada: a automática continua automática (muda se os vizinhos mudarem).
+
+**Como foi conferido:**
+- a API: os tipos; os testes da área com o Postgres (107: a cor e a meta, 22, sem banco — a API e a tela com a mesma
+  régua, a cor automática, os registros do ingrediente, o sorteio do 1 em 20 e o "Faltam" —; as rotas da cor e da meta
+  com todas as recusas e as conferências do banco; os últimos 50 com 55 lanches conferidos, os 6 mais velhos errados, e a
+  meta que entra e sai com um exemplo a menos e a mais); e a suíte inteira no banco local (1.869 testes; os 25 que
+  falharam e os 15 cancelados são os 8 arquivos de eventos, critérios e alertas, que pedem o pgvector — "tipo vector não
+  existe" —, que o banco local não tem e o CI tem);
+- a mutação (uma troca por vez, o original de volta e conferido): 67, todas mortas — a do nome escrito à mão fora das
+  fichas sobreviveu à primeira passada e morreu com o teste novo ("o nome escrito à mão que não está em nenhuma ficha
+  fica de fora");
+- o console: os tipos e o build; a tela num Chrome sem janela, o console buildado contra a API de teste com os dados
+  semeados, em 16 larguras (320 a 1920 px) × claro e escuro: a lista com a situação de cada um, os filtros com a
+  contagem, a etiqueta do blend no azul escolhido, o sal sem cor, o pão fora da lista; a gaveta com as 12 cores, o foco
+  entrando e voltando ao ingrediente; nenhuma rolagem para o lado, o contraste do texto e nenhum id repetido; a gaveta do
+  lanche em 4 larguras × 2 temas: os passos do queijo com "na meta · não é cobrado" (o sorteio conferido pela mesma
+  conta), "Faltam 4 respostas" e a fila pintada com o azul da API; a gravação: abrir com azul e 150, tocar no azul e
+  fechar não grava nada, a seta só move o foco, o Espaço grava o anil, o laranja avisa "Laranja já pinta queijo prato" e
+  a meta 120 grava e volta igual ao reabrir.
+
+**O que falta:** a B3 (o treino automático na loja, pacote novo, desligado até o dono ligar) e a B4; conferir com dado
+real que a cor automática separa bem os ingredientes de cada lanche da loja.

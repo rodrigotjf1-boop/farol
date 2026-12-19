@@ -41,7 +41,11 @@ import { useConsole } from '@/componentes/console';
 import { chaveDoIngrediente, GavetaDoIngrediente, type AlvoDaGaveta } from '@/componentes/fichas/gaveta-do-ingrediente';
 import { dataNaLoja, frase, horaNaLoja, numero, plural } from '@/componentes/formatos';
 import { GavetaDaGravacao } from '@/componentes/treino/gaveta-da-gravacao';
+import { AmostraDaCor, AndamentoDaMeta, EtiquetaDaCor } from '@/componentes/treino/andamento-do-ingrediente';
+import { ehPao } from '@/componentes/treino/conferencia-por-passo';
 import { GavetaDoLanche, quandoDaGravacao } from '@/componentes/treino/gaveta-do-lanche';
+import { REGUA_PADRAO, situacaoDoIngrediente } from '@/componentes/treino/meta-do-ingrediente';
+import { corDaPaleta, FIXA } from '@/componentes/treino/regra-da-bancada';
 import { PainelDasSugestoes } from '@/componentes/treino/painel-das-sugestoes';
 import { mensagemDaRevisao, seloDoAdicional } from '@/componentes/treino/para-rever';
 import { useAvisar } from '@/componentes/ui/avisos';
@@ -62,6 +66,7 @@ import {
   type LancheParaRever,
   type MotivoNaFila,
   type RecortesDaLoja,
+  type ReguaDaMeta,
   type TreinoDaLoja,
 } from '@/lib/api';
 
@@ -69,7 +74,7 @@ type Aba = 'lanches' | 'marcar' | 'ingredientes' | 'sugestoes' | 'gravacoes';
 // "rever" (o protótipo aprovado em 06/11/2026): os conferidos "não era um lanche" com um ingrediente que só vai num
 // lanche — a lista vem da API (`rever`), inteira, os mais antigos primeiro
 type FiltroDosLanches = 'conferir' | 'rever' | 'conferidos' | 'pulados';
-type FiltroDosIngredientes = 'todos' | 'semex' | 'semfoto';
+type FiltroDosIngredientes = 'todos' | 'aprendendo' | 'meta' | 'semex' | 'semfoto';
 
 // "Marcar ingredientes" (A24 F3, protótipo aprovado em 24/10/2026): a pilha de cada recorte da noite; leva o NOVO
 const ABAS: ReadonlyArray<{ id: Aba; rotulo: string; novo?: boolean }> = [
@@ -89,8 +94,6 @@ const MOTIVO: Record<MotivoNaFila, { tom: Tom; texto: string }> = {
 };
 const SEM_LEITURA: { tom: Tom; texto: string } = { tom: 'neutro', texto: 'sem leitura dos ingredientes' };
 
-/** "Reconhece" quando a leitura acertou o ingrediente em 85% das vezes, com pelo menos 5 lanches (o protótipo). */
-const RECONHECE = { parte: 0.85, minimo: 5 };
 
 const mensagemDe = (e: unknown): string => (e instanceof ErroDaApi ? e.message : 'não deu certo');
 
@@ -221,25 +224,25 @@ export default function Treinamento() {
   }, [d]);
   const gravacaoDe = useMemo(() => new Map((d?.gravacoes ?? []).map((g) => [g.id, g])), [d]);
 
-  // Os ingredientes desta bancada: os dos lanches que alguém conferiu nela, e o que a conferência ensinou
+  // Os ingredientes desta bancada: os dos lanches que alguém conferiu nela, e o que a conferência ensinou. O pão não
+  // entra (B2): ele vai pela ficha do lanche, não pela imagem — fica no cartão "Na bancada, além dos ingredientes"
   const daBancada = useMemo(() => {
     if (!d || !ingredientes) return [];
     const produtos = new Set(listas.conferidos.flatMap((l) => (l.produto ? [chaveDoIngrediente(l.produto)] : [])));
     const ensinados = new Set(Object.keys(d.aprendizado).map(chaveDoIngrediente));
     return ingredientes.ingredientes.filter(
-      (i) => ensinados.has(chaveDoIngrediente(i.nome)) || i.produtos.some((p) => produtos.has(chaveDoIngrediente(p.produto))),
+      (i) =>
+        !ehPao(i.nome) &&
+        (ensinados.has(chaveDoIngrediente(i.nome)) || i.produtos.some((p) => produtos.has(chaveDoIngrediente(p.produto)))),
     );
   }, [d, ingredientes, listas.conferidos]);
-  const aprendido = useMemo(() => {
+  // B2: nos últimos 50 lanches conferidos com cada ingrediente (a meta), pela chave
+  const recentes = useMemo(() => {
     const m = new Map<string, { presente: number; reconheceu: number }>();
-    // dois nomes do mesmo ingrediente (escrito de outro jeito) somam
-    for (const [nome, a] of Object.entries(d?.aprendizado ?? {})) {
-      const k = chaveDoIngrediente(nome);
-      const ja = m.get(k);
-      m.set(k, ja ? { presente: ja.presente + a.presente, reconheceu: ja.reconheceu + a.reconheceu } : a);
-    }
+    for (const [nome, a] of Object.entries(d?.recentes ?? {})) m.set(chaveDoIngrediente(nome), a);
     return m;
   }, [d]);
+  const regua = d?.bancada ?? REGUA_PADRAO;
 
   // ───────────────────────── a gaveta do lanche ─────────────────────────
 
@@ -533,7 +536,8 @@ export default function Treinamento() {
               <PainelDosIngredientes
                 ingredientes={ingredientes}
                 daBancada={daBancada}
-                aprendido={aprendido}
+                recentes={recentes}
+                regua={regua}
                 filtro={filtroIng}
                 aoFiltrar={setFiltroIng}
                 aoAbrir={(nome) => setIngredienteAberto({ nome })}
@@ -622,6 +626,17 @@ export default function Treinamento() {
           voltarPara={null}
           aoMudar={carregarIngredientes}
           aoFechar={() => setIngredienteAberto(null)}
+          // B2: a cor no vídeo, a meta e o andamento — só com a API da B2 (que manda a cor de cada ingrediente)
+          bancada={
+            alvoAberto.tipo === 'ingrediente' && alvoAberto.ingrediente.cor !== undefined
+              ? {
+                  todos: ingredientes.ingredientes,
+                  regua,
+                  metas: ingredientes.metas ?? { opcoes: [50, 100, 120, 150, 200], padrao: regua.metaPadrao },
+                  recente: recentes.get(chaveDoIngrediente(alvoAberto.ingrediente.nome)) ?? { presente: 0, reconheceu: 0 },
+                }
+              : undefined
+          }
         />
       )}
 
@@ -1046,7 +1061,8 @@ function ListaParaRever({
 function PainelDosIngredientes({
   ingredientes,
   daBancada,
-  aprendido,
+  recentes,
+  regua,
   filtro,
   aoFiltrar,
   aoAbrir,
@@ -1055,7 +1071,9 @@ function PainelDosIngredientes({
 }: {
   ingredientes: IngredientesDaLoja | null;
   daBancada: IngredienteDaLoja[];
-  aprendido: Map<string, { presente: number; reconheceu: number }>;
+  /** B2: nos últimos 50 lanches conferidos com cada ingrediente, pela chave. */
+  recentes: Map<string, { presente: number; reconheceu: number }>;
+  regua: ReguaDaMeta;
   filtro: FiltroDosIngredientes;
   aoFiltrar: (f: FiltroDosIngredientes) => void;
   aoAbrir: (nome: string) => void;
@@ -1069,9 +1087,20 @@ function PainelDosIngredientes({
       </Alerta>
     );
   }
-  const semEx = daBancada.filter((i) => i.visivel && i.exemplos === 0);
-  const semFoto = daBancada.filter((i) => i.visivel && i.fotos.length === 0);
-  const lista = filtro === 'semex' ? semEx : filtro === 'semfoto' ? semFoto : daBancada;
+  const metaPadrao = ingredientes.metas?.padrao ?? regua.metaPadrao;
+  // a situação de cada um (B2): a mesma régua da API (`meta-do-ingrediente.ts`)
+  const comSituacao = daBancada.map((i) => {
+    const a = { visivel: i.visivel, exemplos: i.exemplos, meta: i.meta ?? metaPadrao, ...(recentes.get(chaveDoIngrediente(i.nome)) ?? { presente: 0, reconheceu: 0 }) };
+    return { i, a, s: situacaoDoIngrediente(a, regua) };
+  });
+  const grupos: Record<FiltroDosIngredientes, typeof comSituacao> = {
+    todos: comSituacao,
+    aprendendo: comSituacao.filter((x) => x.s.id === 'aprendendo'),
+    meta: comSituacao.filter((x) => x.s.id === 'meta'),
+    semex: comSituacao.filter((x) => x.s.id === 'semex'),
+    semfoto: comSituacao.filter((x) => x.i.visivel && x.i.fotos.length === 0),
+  };
+  const lista = grupos[filtro];
   const orfaos = ingredientes.orfaos;
 
   return (
@@ -1107,9 +1136,11 @@ function PainelDosIngredientes({
               valor={filtro}
               aoMudar={aoFiltrar}
               opcoes={[
-                { valor: 'todos', rotulo: `Todos ${numero(daBancada.length)}` },
-                { valor: 'semex', rotulo: `Sem exemplo ${numero(semEx.length)}` },
-                { valor: 'semfoto', rotulo: `Sem foto ${numero(semFoto.length)}` },
+                { valor: 'todos', rotulo: `Todos ${numero(grupos.todos.length)}` },
+                { valor: 'aprendendo', rotulo: `Aprendendo ${numero(grupos.aprendendo.length)}` },
+                { valor: 'meta', rotulo: `Na meta ${numero(grupos.meta.length)}` },
+                { valor: 'semex', rotulo: `Sem exemplo ${numero(grupos.semex.length)}` },
+                { valor: 'semfoto', rotulo: `Sem foto ${numero(grupos.semfoto.length)}` },
               ]}
             />
           </div>
@@ -1119,34 +1150,48 @@ function PainelDosIngredientes({
             </Vazio>
           ) : (
             <ul className={`${CARTAO} divide-y divide-farol-borda overflow-hidden`} aria-label="Ingredientes desta bancada" data-ingredientes-da-bancada>
-              {lista.map((i) => {
-                const a = aprendido.get(chaveDoIngrediente(i.nome)) ?? { presente: 0, reconheceu: 0 };
-                const estado: { tom: Tom; texto: string } = !i.visivel
-                  ? { tom: 'neutro', texto: 'não se vê de cima' }
-                  : i.exemplos === 0
-                    ? { tom: 'critico', texto: 'sem exemplo' }
-                    : a.presente >= RECONHECE.minimo && a.reconheceu / a.presente >= RECONHECE.parte
-                      ? { tom: 'ok', texto: `reconhece: ${a.reconheceu} de ${a.presente}` }
-                      : { tom: 'atencao', texto: `aprendendo: ${a.reconheceu} de ${a.presente}` };
+              {lista.map(({ i, a, s }) => {
+                const cor = corDaPaleta(i.cor);
                 return (
                   <li key={i.nome}>
                     <button
                       type="button"
                       onClick={() => aoAbrir(i.nome)}
+                      aria-haspopup="dialog"
                       className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-farol-painel-2 focus-visible:bg-farol-painel-2 max-sm:px-3"
                       data-linha-do-ingrediente={i.nome}
+                      data-situacao={s.id}
                     >
-                      <span className="flex min-w-0 flex-1 flex-col gap-1.5 md:flex-row md:items-center md:gap-4">
-                        <span className="flex min-w-0 flex-col md:flex-[1.2_1_0%]">
+                      <AmostraDaCor cor={cor} />
+                      <span className="flex min-w-0 flex-1 flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-4">
+                        <span className="flex min-w-0 flex-col lg:flex-[1.2_1_0%]">
                           <b className="break-words font-semibold">{i.nome}</b>
                           <small className="break-words text-xs text-farol-suave">
                             {i.produtos.map((p) => (p.adicional ? `${p.produto} (adicional)` : p.produto)).join(', ')}
                           </small>
                         </span>
-                        <span className="flex min-w-0 flex-wrap gap-1.5 md:flex-[1_1_0%]">
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 lg:flex-[0.9_1_0%]" data-como-no-video>
+                          {cor ? (
+                            <>
+                              <EtiquetaDaCor nome={i.nome} cor={cor} />
+                              <small className="text-xs text-farol-suave">{cor.nome}</small>
+                            </>
+                          ) : (
+                            <small className="text-xs text-farol-suave">{i.cor === undefined ? '—' : 'não aparece no vídeo'}</small>
+                          )}
+                        </span>
+                        <span className="flex min-w-0 lg:flex-[1.2_1_0%]">
+                          {i.visivel ? (
+                            <AndamentoDaMeta a={a} regua={regua} />
+                          ) : (
+                            <small className="text-xs text-farol-suave">não entra na meta</small>
+                          )}
+                        </span>
+                        <span className="flex min-w-0 flex-wrap gap-1.5 lg:flex-[1_1_0%]">
                           <Chip>{i.fotos.length ? plural(i.fotos.length, 'foto', 'fotos') : 'sem foto'}</Chip>
-                          <Chip>{plural(i.exemplos, 'exemplo', 'exemplos')}</Chip>
-                          <Chip tom={estado.tom}>{estado.texto}</Chip>
+                          <Chip tom={s.tom} quebra>
+                            {s.texto}
+                          </Chip>
                         </span>
                       </span>
                       <ChevronRight className="h-[18px] w-[18px] shrink-0 text-farol-suave" aria-hidden />
@@ -1157,10 +1202,33 @@ function PainelDosIngredientes({
             </ul>
           )}
           <p className={AJUDA}>
-            Os ingredientes dos lanches que já passaram por esta bancada. Outro ingrediente da loja entra aqui quando um lanche que o leva for conferido
-            nela.
+            Os ingredientes dos lanches que já passaram por esta bancada. A cor pinta a caixa do ingrediente no vídeo e o passo na fila; a meta diz quando o
+            Farol para de perguntar. Outro ingrediente da loja entra aqui quando um lanche que o leva for conferido nela.
           </p>
         </>
+      )}
+
+      {/* B2: o que a bancada pinta além dos ingredientes — o pão, pela ficha, com a cor fixa */}
+      {daBancada.length > 0 && (
+        <section className={`${CARTAO} flex flex-col gap-2.5 px-4 py-3.5`} aria-labelledby="alem-dos-ingredientes" data-alem-dos-ingredientes>
+          <h3 id="alem-dos-ingredientes" className="min-w-0 text-base font-semibold">
+            Na bancada, além dos ingredientes
+          </h3>
+          <div className="flex items-start gap-3">
+            <span className="mt-1">
+              <AmostraDaCor cor={FIXA.pao} />
+            </span>
+            <span className="flex min-w-0 flex-col gap-1.5">
+              <b className="font-semibold">Pão</b>
+              <small className="text-[13px] text-farol-suave">O Farol diz o pão pela ficha do lanche que bateu, não pela imagem (regra do dono).</small>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <EtiquetaDaCor nome="Pão · pela ficha" cor={FIXA.pao} tracejada />
+                <Chip tom="vazado">cor fixa: {FIXA.pao.nome}</Chip>
+              </span>
+            </span>
+          </div>
+          <p className={AJUDA}>A cor do pão fica fora da paleta e não muda. No vídeo, a caixa dele é tracejada, para não se confundir com um ingrediente.</p>
+        </section>
       )}
     </>
   );
