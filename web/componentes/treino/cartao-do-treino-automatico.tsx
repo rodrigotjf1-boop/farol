@@ -10,7 +10,10 @@
 //     novo no computador da loja (ele ainda não perguntou quantos lanches
 //     mandar), "Ligar" fica apagado, com o motivo (B3-2);
 //   • antes de ligar, o cartão diz o que muda (dentro dele, como no protótipo);
-//   • ligado, antes da primeira noite: nada muda até a loja fechar;
+//   • ligado, antes do primeiro lanche desta vez: nada muda até a loja fechar
+//     (ligado com ela já fechada, as noites que ainda guarda sobem na volta
+//     seguinte, e o resumo é o da mais nova — a API só resume o que chegou
+//     depois de ligar, ERR-181);
 //   • depois, o resumo da última noite: lidos, confirmados sozinhos, para você,
 //     sem ingrediente visto — e, sem a fila do Regem, o aviso e a amostra.
 //
@@ -27,7 +30,7 @@ import { AJUDA } from '@/componentes/ui/campo';
 import { Alerta, CARTAO, Chip, Ossos } from '@/componentes/ui/pecas';
 import { ErroDaApi, treinoApi, type NoiteDoTreino, type TreinoAutomatico } from '@/lib/api';
 
-import { diaDaNoite, noiteDoInstante } from './pelo-farol';
+import { diaDaNoite } from './pelo-farol';
 
 export type AutomaticoNaTela = { estado: 'carregando' } | { estado: 'erro'; mensagem: string } | { estado: 'pronto'; a: TreinoAutomatico };
 
@@ -188,9 +191,9 @@ export function CartaoDoTreinoAutomatico({
     );
   }
 
-  // ── ligado, antes da primeira noite desta vez ──
-  const desde = a.mudouEm ? noiteDoInstante(a.mudouEm, fuso) : null;
-  const noite = a.noite && (!desde || a.noite.noite >= desde) ? a.noite : null;
+  // ── ligado, antes do primeiro lanche desta vez ──
+  // a API já resume só o que chegou depois de ligar: a noite guardada que sobe logo depois conta (ERR-181)
+  const noite = a.noite;
   if (!noite) {
     return (
       <Moldura estado={<Chip tom="ok">ligado</Chip>} dado="esperando">

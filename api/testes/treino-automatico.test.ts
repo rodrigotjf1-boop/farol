@@ -1,7 +1,8 @@
 // O treino automático da bancada (B3; migration 067), de ponta a ponta na API, com Postgres real:
 //
 //   - desligado (de fábrica), o lanche entra como sempre entrou;
-//   - o cartão: quem vê, quem liga (a diretoria), a loja sem o pacote novo (409), o resumo da noite;
+//   - o cartão: quem vê, quem liga (a diretoria), a loja sem o pacote novo (409), o resumo da noite — desta vez: o que
+//     chegou depois de ligar, também a noite guardada que sobe logo depois (ERR-181);
 //   - a loja pergunta quantos lanches mandar (`contratos/envio-do-treino.json`), e a pergunta fica anotada;
 //   - ligado, o lanche que bate com UM pedido aberto na fila guardada é conferido pelo Farol, pelo mesmo caminho da
 //     pessoa, sem pessoa; o confirmado sozinho fica fora das contas, da meta, das sugestões e dos conferidos que descem
@@ -399,6 +400,31 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     assert.deepEqual(n, { noite: '2026-10-21', lidos: 5, sozinhos: 1, paraVoce: 3, auditoria: 1, semIngrediente: 1, semConferir: 0, semFila: false, esperando: 4 });
   });
 
+  it('o resumo é desta vez (ERR-181): a noite guardada que sobe depois de ligar conta; o que a regra decidiu antes de ligar, não', async () => {
+    // as noites destes testes são de outubro e o treino foi ligado hoje: são as noites que a loja ainda guardava e mandou
+    // logo depois de ligar (em 19/12, ligado às 06:18 com a loja fechada, subiram as de 15/12 em diante) — o cartão
+    // resume a mais nova delas, e não espera a noite do instante em que ligaram
+    const agora = (await cartao()).json();
+    assert.ok(Date.parse(agora.mudouEm) > Date.parse('2026-10-22T06:00:00-03:00'), 'ligado depois da noite de 21/10');
+    assert.equal(agora.noite?.noite, '2026-10-21');
+    // o que a regra decidiu numa vez anterior (chegou antes de ligar desta vez) não entra
+    const chegou = (quando: string) =>
+      pool.query(
+        `update treino_lanche set recebido_em = (select mudou_em from treino_automatico where loja_id = $1) + $2::interval
+          where loja_id = $1 and pelo_farol is not null`,
+        [lojaId, quando],
+      );
+    await chegou('-1 second');
+    assert.equal((await cartao()).json().noite, null, 'nada desta vez: o cartão espera o primeiro lanche');
+    assert.equal(await resumoDaNoite(pool, lojaId), null);
+    // na borda: o que chegou no instante em que ligaram já é desta vez
+    await chegou('0 seconds');
+    assert.equal((await cartao()).json().noite?.noite, '2026-10-21');
+    // como estava: chegou agora
+    await pool.query(`update treino_lanche set recebido_em = now() where loja_id = $1 and pelo_farol is not null`, [lojaId]);
+    assert.equal((await cartao()).json().noite?.lidos, 5);
+  });
+
   it('nenhum ingrediente visto numa noite sem a fila: "sem ingrediente", sem gastar a amostra da noite', async () => {
     // a noite de 25/10 (a fila foi lida pela última vez em 22/10): depois do resumo, que olha a noite mais nova
     const r = await mandar(corpo('sem-ingrediente-sem-fila', { dia: 25, etapas: (e) => [e[0]!, ...e.slice(2)] }));
@@ -588,5 +614,12 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     const r = await mandar(corpo('depois-de-desligar', { etapas: comQueijo }));
     assert.equal(r.json().peloFarol, undefined);
     assert.equal((await doLanche(r.json().lancheId)).pelo_farol, null);
+    // o reenvio do que a regra decidiu antes de desligar: a rota grava `recebido_em = now()` e a marca fica — chegou
+    // depois do clique, e mesmo assim não é "desta vez" (ERR-181)
+    const reenvio = await mandar(corpo('logo-depois', { etapas: comQueijo }));
+    assert.equal(reenvio.statusCode, 200, reenvio.body);
+    assert.equal((await doLanche(reenvio.json().lancheId)).pelo_farol, 'para_voce');
+    assert.equal(await resumoDaNoite(pool, lojaId), null, 'desligado, o reenvio do que a regra decidiu não volta ao resumo');
+    assert.equal((await cartao()).json().noite, null, 'desligado, não há resumo desta vez (ERR-181)');
   });
 });

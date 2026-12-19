@@ -11679,3 +11679,27 @@ ela cresce com os ingredientes na meta da B2 e com os combos bem cadastrados.
 
 **O que falta:** ligar na loja-piloto (o dono, pelo cartão, depois do pacote novo do agente); a B1.1 (a gaveta com os
 combos) e a B4.
+
+## 19/12/2026 · B3: o resumo do cartão é "desta vez" pela hora em que o lanche chegou (correção; ERR-181; sem migration)
+
+**O que aconteceu:** o dono ligou o treino automático na loja-piloto às 06:18 de 19/12, com a loja fechada. Na pergunta
+seguinte (06:25:43) a loja passou a mandar e, na mesma volta, subiram as noites que ela ainda guardava: 15/12 (63
+lanches), 16/12 (181), 17/12 (200 de 231) e 18/12 (160) — 604 em 3 minutos, sem aviso nem erro no registro; da noite de
+17/12 subiram também 100 recortes para marcar. O cartão, porém, só aceitava o resumo de uma noite a partir da noite do
+instante em que ligaram (19/12): o resumo da API (18/12) ficava escondido, e o cartão seguiria dizendo "Até lá, 'Para
+conferir' segue como está" com a lista já mudando, até a noite de 19/12 subir (ERR-181).
+
+**A correção** (sem mudança de tela: os mesmos estados e textos do protótipo aprovado em 17/12):
+- **a API resume só o que chegou depois de ligar desta vez** (`recebido_em >= mudou_em`, com o treino ligado) — pela hora
+  em que o lanche chegou e passou pela regra, não pela data da noite: a noite guardada que sobe logo depois conta, o que a
+  regra decidiu numa vez anterior não entra, e desligado não há resumo;
+- **o cartão mostra o resumo que a API manda**; a `noiteDoInstante` saiu (só o cartão a usava). O "O primeiro resumo sai
+  depois que a loja fechar…" agora só aparece enquanto nada chegou desde que ligaram — e então é verdade;
+- o agente não muda: mandar as noites guardadas logo depois de ligar é o que a B3-2 pede ("ligado, todos"), e elas são
+  as primeiras noites decididas pela regra.
+
+**Testes:** 72 de 72 nos três arquivos da área (`treino-automatico`, `pelo-farol`, `treino`), contra o Postgres real
+num banco descartável com as 67 migrations; os tipos da API e do console e o build do console, sem erro. Prova contra o
+código antigo, uma troca por vez no resumo: sem o filtro novo, sem o "com o treino ligado" e com `>` no lugar de `>=` —
+o teste falha nas três. A do "ligado" só caiu depois que o teste do desligar ganhou o reenvio de um lanche que a regra
+decidiu antes (a rota grava a chegada de novo e a marca fica).

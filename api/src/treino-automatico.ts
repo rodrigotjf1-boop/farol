@@ -220,7 +220,13 @@ export async function tirarOsQueEsperamDemais(pool: pg.Pool, agora: Date = new D
   return r.rows[0]!.n;
 }
 
-/** O resumo da última noite com o treino automático (o cartão do console). */
+/**
+ * O resumo da última noite com o treino automático (o cartão do console) — DESTA VEZ: só o que chegou da loja e passou
+ * pela regra depois que ligaram (`recebido_em >= mudou_em`). Pela hora em que o lanche CHEGOU, não pela data da noite:
+ * ligado com a loja fechada, ela manda na volta seguinte as noites dos últimos dias que ainda guarda (`GUARDA_DIAS` do
+ * agente; em 19/12 subiram de 15/12 em diante), e a mais nova delas é a do resumo; o que a regra decidiu numa vez
+ * anterior não entra (ERR-181).
+ */
 export type ResumoDaNoite = {
   /** A data da noite, no relógio da loja (a noite vira às 6 h). */
   noite: string;
@@ -262,6 +268,7 @@ export async function resumoDaNoite(c: pg.Pool | pg.PoolClient, lojaId: string):
             (count(*) filter (where l.situacao = 'conferir'))::int as esperando
        from treino_lanche l
        join loja lo on lo.id = l.loja_id
+       join treino_automatico t on t.loja_id = l.loja_id and t.ligado and l.recebido_em >= t.mudou_em
       where l.loja_id = $1 and l.pelo_farol is not null and coalesce(l.aberto_em, l.fechou_em) is not null
       group by 1
       order by 1 desc

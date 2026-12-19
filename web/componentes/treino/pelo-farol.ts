@@ -102,20 +102,12 @@ export function chipsDoFarol(l: Pick<LancheNaFila, 'peloFarol' | 'peloFarolDetal
 /** O lanche foi confirmado sozinho pelo Farol (também o que alguém conferiu de novo). */
 export const confirmadoSozinho = (l: Pick<LancheNaFila, 'peloFarol'>) => l.peloFarol === 'sozinho' || l.peloFarol === 'revisto';
 
-/** "16/12": a data da noite (`AAAA-MM-DD`) como o cartão a escreve. */
+/**
+ * "16/12": a data da noite (`AAAA-MM-DD`, a noite vira às 6 h no relógio da loja, pela API) como o cartão a escreve. Qual
+ * noite o cartão resume é da API: a mais nova do que chegou depois de ligar — não a noite do instante em que ligaram,
+ * que escondia as noites guardadas que sobem logo depois (ERR-181).
+ */
 export function diaDaNoite(noite: string): string {
   const [, m, d] = noite.split('-');
   return `${d}/${m}`;
-}
-
-/**
- * A noite em que o treino automático foi ligado (`AAAA-MM-DD`, a noite vira às `viradaH` no relógio da loja): o resumo de
- * uma noite de antes é de uma vez anterior em que ele esteve ligado — o cartão espera a primeira noite desta vez.
- */
-export function noiteDoInstante(iso: string, fuso: string, viradaH = 6): string {
-  const antes = new Date(Date.parse(iso) - viradaH * 3600_000);
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', { timeZone: fuso, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(antes).map((x) => [x.type, x.value]),
-  );
-  return `${p.year}-${p.month}-${p.day}`;
 }

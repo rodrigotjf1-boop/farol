@@ -6,12 +6,12 @@
 //   - o item que o Farol não sabe qual lanche é aponta os OUTROS pedidos, não o que bate;
 //   - o "pouco visto" nunca diz que viu a parte que pede (a parte guardada vem arredondada);
 //   - o revisto e a amostra sem a fila ficam com os chips de sempre;
-//   - a noite vira às 6 h no relógio da loja, como na API.
+//   - a data da noite como o cartão a escreve (qual noite resumir é da API: o que chegou depois de ligar, ERR-181).
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { chipsDoFarol, confirmadoSozinho, diaDaNoite, noiteDoInstante, textoDoAlvoDoFarol } from '../../web/componentes/treino/pelo-farol.ts';
+import { chipsDoFarol, confirmadoSozinho, diaDaNoite, textoDoAlvoDoFarol } from '../../web/componentes/treino/pelo-farol.ts';
 import type { AlvoDoFarol, DetalheDoFarol, PeloFarol } from '../../web/lib/api.ts';
 
 const alvo = (numero: number | null, extra: Partial<AlvoDoFarol> = {}): AlvoDoFarol => ({
@@ -136,15 +136,8 @@ describe('os chips do treino automático (o console)', () => {
     );
   });
 
-  it('a noite vira às 6 h no relógio da loja', () => {
+  it('a data da noite como o cartão a escreve', () => {
     assert.equal(diaDaNoite('2026-12-16'), '16/12');
-    // 05:59 em São Paulo (08:59 UTC) ainda é a noite do dia 16; 06:00 já é a do 17
-    assert.equal(noiteDoInstante('2026-12-17T08:59:00Z', 'America/Sao_Paulo'), '2026-12-16');
-    assert.equal(noiteDoInstante('2026-12-17T09:00:00Z', 'America/Sao_Paulo'), '2026-12-17');
-    // 23 h de São Paulo já é o dia seguinte em UTC: a noite é a do relógio da loja
-    assert.equal(noiteDoInstante('2026-12-17T02:00:00Z', 'America/Sao_Paulo'), '2026-12-16');
-    // em Manaus (UTC−4) a virada é uma hora depois em UTC
-    assert.equal(noiteDoInstante('2026-12-17T09:59:00Z', 'America/Manaus'), '2026-12-16');
-    assert.equal(noiteDoInstante('2026-12-17T10:00:00Z', 'America/Manaus'), '2026-12-17');
+    assert.equal(diaDaNoite('2027-01-05'), '05/01');
   });
 });
