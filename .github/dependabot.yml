@@ -3,8 +3,9 @@
 # No grupo entram só a versão menor e a correção; a versão principal não vem (Fastify, Next, React, Tailwind, TypeScript,
 # @types/node e as outras): cada troca dessas tem plano próprio, com o CI provando. O three, o @types/three, o fflate e o
 # qrcode-generator entraram em versão exata (docs/decisoes.md) e ficam de fora: trocar um deles é decisão à parte.
-# Fora daqui: as imagens Docker (o Node exato anda junto nos Dockerfiles e no CI) e o agente da loja (Python), que anda
-# com a instalação dele.
+# As imagens Docker (api e web) ficam presas pela versão exata e pelo digest (AG0, A29): daqui só vem o digest novo da
+# MESMA tag, depois de 3 dias. A versão do Node anda junto nos Dockerfiles e no CI e muda por decisão.
+# Fora daqui: o agente da loja (Python), que anda com a instalação dele.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -65,4 +66,22 @@ updates:
       acoes:
         patterns: ['*']
         update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  # Só o digest novo da MESMA tag, depois de 3 dias: a versão das imagens muda por decisão (comentário do topo).
+  - package-ecosystem: docker
+    directories: ['/api', '/web']
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      imagens:
+        patterns: ['*']
+    ignore:
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     open-pull-requests-limit: 1
