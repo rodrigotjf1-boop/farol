@@ -62,6 +62,7 @@ export function Gaveta({
   rodape,
   ocupado = false,
   larga = false,
+  ampla = false,
   aoFechar,
 }: {
   titulo: string;
@@ -72,17 +73,28 @@ export function Gaveta({
   ocupado?: boolean;
   /** Mais espaço para quem tem abas e uma ficha em duas colunas (a gaveta do critério). */
   larga?: boolean;
+  /**
+   * Ainda mais espaço, para duas colunas lado a lado: o vídeo pintado do lanche e os pedidos
+   * do KDS (a bancada pintada). Até 1000 px, sem passar de 84% da tela larga; na tela menor
+   * ocupa a largura toda. Vence o `larga`. Quem não pede continua do tamanho de antes.
+   */
+  ampla?: boolean;
   aoFechar: () => void;
 }) {
   const id = useId();
   const dialogo = useDialogoAberto(ocupado, aoFechar);
+  const largura = ampla
+    ? 'w-[min(1000px,100%)] min-[1100px]:w-[min(1000px,84%)]'
+    : larga
+      ? 'w-[min(620px,100%)]'
+      : 'w-[min(480px,100%)]';
 
   return (
     <dialog
       {...dialogo}
       aria-labelledby={`${id}-titulo`}
       className={
-        `fixed inset-y-0 left-auto right-0 m-0 h-full max-h-none ${larga ? 'w-[min(620px,100%)]' : 'w-[min(480px,100%)]'} max-w-none ` +
+        `fixed inset-y-0 left-auto right-0 m-0 h-full max-h-none ${largura} max-w-none ` +
         'animate-desliza border-l border-farol-borda bg-farol-painel p-0 shadow-farol-2 ' +
         // No celular: folha que sobe de baixo.
         'max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:h-auto max-md:max-h-[92dvh] max-md:w-full ' +

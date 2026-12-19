@@ -601,6 +601,7 @@ export default function Treinamento() {
         <GavetaDoLanche
           lojaId={id}
           lancheId={aberto.id}
+          porPassos={lista.find((l) => l.id === aberto.id)?.porPassos ?? false}
           fuso={fuso}
           posicao={posicao >= 0 ? `${posicao + 1} de ${lista.length} para ${aberto.de === 'rever' ? 'rever' : 'conferir'}` : null}
           foraDasFichas={foraDasFichas}

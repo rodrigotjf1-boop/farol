@@ -23,7 +23,7 @@
 // Quem decide o que vira exemplo, o palpite e o acerto é a API.
 // =====================================================================
 
-import { Check, ImageOff, Info, Lock, Minus, Plus, TriangleAlert, ZoomIn } from 'lucide-react';
+import { ArrowRight, Check, ImageOff, Info, Lock, Minus, Pencil, Plus, TriangleAlert, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { chaveDoIngrediente } from '@/componentes/fichas/chave-do-ingrediente';
@@ -55,6 +55,7 @@ import {
   vistosNaConferencia,
 } from './conferencia-por-foto';
 import { AvisoDoIngrediente, LembreteDoIngrediente } from './aviso-do-ingrediente';
+import { ConferenciaPintada, useBancadaPintada } from './conferencia-pintada';
 import {
   conferiveis,
   corpoPorPasso,
@@ -69,12 +70,15 @@ import {
   type RespostasPorPasso,
 } from './conferencia-por-passo';
 import { nasFichas, ondeEntra, type VocabularioDoNome } from './nome-nas-fichas';
+import { textoDoAlvo } from './pedidos-no-kds';
 import { QuadroDaFoto, type FotoNoQuadro } from './quadro-da-foto';
 import { sugestaoPeloIngrediente } from './sugestao-pelo-ingrediente';
 
 const mensagemDe = (e: unknown, padrao: string) => frase(e instanceof ErroDaApi ? e.message : padrao);
 /** No seletor de "Outro ingrediente": o nome que não está nas fichas (escrito à mão). */
 const NOVO = '__novo';
+/** A tecla escrita no pé da conferência pintada ("Enter confirma · → próximo"). */
+const KBD = 'inline-block rounded-md border border-current px-1.5 font-mono text-[11px] font-semibold normal-case leading-normal tracking-normal';
 
 export const LADO_FALADO: Record<EtapaDoLanche['lado'], string> = { pao: 'pão aberto', tampo: 'tampo', base: 'base', outro: 'outro lugar' };
 
@@ -112,6 +116,7 @@ export function GavetaDoLanche({
   fuso,
   posicao,
   foraDasFichas,
+  porPassos = false,
   aoSalvar,
   aoPular,
   aoFechar,
@@ -119,6 +124,11 @@ export function GavetaDoLanche({
   lojaId: string;
   lancheId: string;
   fuso: string;
+  /**
+   * A lista já diz que o lanche é lido por passos: enquanto ele carrega, a gaveta já abre na largura do vídeo pintado
+   * (sem pular de tamanho quando ele chega). Sem os recortes, ela volta à largura de sempre.
+   */
+  porPassos?: boolean;
   /** "2 de 5 para conferir", quando o lanche está na fila. */
   posicao: string | null;
   /**
@@ -137,7 +147,7 @@ export function GavetaDoLanche({
   const p = useId();
   const [d, setD] = useState<LancheParaConferir | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [ocupado, setOcupado] = useState<null | 'salvar' | 'pular'>(null);
+  const [ocupado, setOcupado] = useState<null | 'salvar' | 'pular' | 'certo'>(null);
   const [escolha, setEscolha] = useState<Escolha>(null);
   // a escolha que as perguntas fizeram sozinhas (sobrou uma ficha): sai quando ela deixa de ser a única
   const [escolhaDoFarol, setEscolhaDoFarol] = useState(false);
@@ -245,6 +255,11 @@ export function GavetaDoLanche({
   // o lanche por passos: os pães das fichas (o "Era outro" do pão), o pão pelas peças, e os ingredientes de um passo
   const paes = useMemo(() => (d?.ingredientes ?? []).filter(ehPao), [d]);
   const paoLido = useMemo(() => paoPelasPecas(d?.pecas ?? null, paes), [d, paes]);
+  // a bancada pintada (B1): o vídeo dos recortes, os pedidos abertos no KDS e o "Certo" de um toque — só no lanche
+  // lido por passos que tem os recortes; nos outros, `ativa` é falso e a gaveta fica como era
+  const horaDe = useCallback((iso: string) => horaComSegundos(iso, fuso), [fuso]);
+  const bancada = useBancadaPintada({ d, lojaId, porPasso, paoLido, horaDe });
+  const raiz = useRef<HTMLDivElement>(null);
   // o passo PODE ser o pão: a tampa que chega por cima (na noite de 22/10, 104 de 588 passos). O dono, 23/10: "pergunta se
   // é carne 56, porém é um pão de dois cortes e não tem na lista". Os pães vão no fim, depois dos ingredientes.
   const ingredientesDoPasso = useMemo(() => {
@@ -521,6 +536,76 @@ export function GavetaDoLanche({
     }
   }
 
+  // ── o "Certo" de um toque (BA-1): o lanche inteiro, o pão pela ficha (BA-7) e todos os passos como o Farol leu ──
+  // só no lanche da fila: o já conferido (ou o que está para rever) se muda pelo caminho de sempre, com "Salvar de novo"
+  const certoDisponivel = bancada.ativa && !!d && d.situacao !== 'conferido' && !!bancada.alvo && !!bancada.certo;
+  async function certo() {
+    if (!d || !bancada.alvo || !bancada.certo) return;
+    setErro(null);
+    setOcupado('certo');
+    const alvo = bancada.alvo;
+    // o mesmo corpo do caminho de sempre (a conferência por etapa), com as respostas do toque
+    const conferencia = corpoPorPasso(d.etapas, bancada.certo.r, paoLido, alvo.produto, {}, {});
+    try {
+      const r = await treinoApi.conferir(lancheId, conferencia);
+      const nada = r.nada ?? 0;
+      const partes = [
+        r.exemplos > 0 ? plural(r.exemplos, 'exemplo novo de ingrediente', 'exemplos novos de ingrediente') : null,
+        nada > 0 ? plural(nada, 'exemplo de “não era ingrediente”', 'exemplos de “não era ingrediente”') : null,
+      ].filter(Boolean);
+      aoSalvar(
+        partes.length
+          ? `Guardado: ${textoDoAlvo(alvo)}. ${frase(`${partes.join(' e ')} para a base da bancada`)}`
+          : `Guardado: ${textoDoAlvo(alvo)}. Sem passo com leitura, o lanche conta só para o acerto.`,
+        { produto: r.produto, sugestaoVista: r.sugestaoVista ?? null },
+      );
+    } catch (e) {
+      setErro(mensagemDe(e, 'não consegui guardar a conferência'));
+      setOcupado(null);
+    }
+  }
+
+  /** "Corrigir": leva ao cartão do passo que o vídeo mostra (o caminho de sempre, embaixo). */
+  function corrigir() {
+    if (!d) return;
+    bancada.tocar(false);
+    const i = bancada.quadros[bancada.atual]?.passo?.i ?? conferiveis(d.etapas)[0];
+    if (i === undefined) return;
+    const cartao = raiz.current?.querySelector<HTMLElement>(`li[data-passo="${CSS.escape(d.etapas[i]!.hora)}"]`);
+    cartao?.scrollIntoView({ block: 'center' });
+    (cartao?.querySelector<HTMLElement>('[role="group"] button') ?? cartao?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+  }
+
+  // Enter confirma e → vai para o próximo — só com o foco fora de um controle (o Enter de um botão é o do botão) e sem
+  // outro diálogo por cima (o recorte maior)
+  const podeCerto = certoDisponivel && ocupado === null;
+  const podePular = bancada.ativa && !!d && d.situacao !== 'conferido' && ocupado === null;
+  const atalhos = useRef({ certo, pular });
+  atalhos.current = { certo, pular };
+  useEffect(() => {
+    if (!podeCerto && !podePular) return;
+    const ouvir = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key !== 'Enter' && e.key !== 'ArrowRight') return;
+      const dialogo = raiz.current?.closest('dialog');
+      if (!dialogo) return;
+      const abertos = document.querySelectorAll('dialog[open]');
+      if (abertos[abertos.length - 1] !== dialogo) return;
+      const alvo = e.target instanceof Element ? e.target : null;
+      if (alvo && alvo !== document.body && !dialogo.contains(alvo)) return;
+      if (alvo?.closest('button, a, input, select, textarea, summary, [role="radio"], [role="tab"], [role="slider"], [contenteditable="true"]')) return;
+      if (e.key === 'Enter' && podeCerto) {
+        e.preventDefault();
+        void atalhos.current.certo();
+      } else if (e.key === 'ArrowRight' && podePular) {
+        e.preventDefault();
+        void atalhos.current.pular();
+      }
+    };
+    document.addEventListener('keydown', ouvir);
+    return () => document.removeEventListener('keydown', ouvir);
+  }, [podeCerto, podePular]);
+
   const titulo = d ? `Lanche das ${horaNaLoja(d.abertoEm ?? d.fechouEm, fuso)}` : 'Lanche';
   const descricao = d
     ? [
@@ -553,32 +638,108 @@ export function GavetaDoLanche({
       : `${conferidas} de ${plural(d?.fotos.length ?? 0, 'foto conferida', 'fotos conferidas')}${conferidas ? ': cada ingrediente marcado vira exemplo.' : '.'}`;
   const comPonto = d ? d.fotos.some((f) => sugeridosNaFoto(f, d.etapas).length > 0) : false;
 
+  // o pé da conferência pintada: o que o "Certo" faz, ou "escolha o pedido" (o protótipo); sem a fila, vale o de sempre
+  const esperaEscolha = bancada.ativa && !!d && d.situacao !== 'conferido' && !!bancada.resultado && !bancada.alvo && escolha === null;
+  const mostrarSalvar = !bancada.ativa || !(certoDisponivel || esperaEscolha) || escolha !== null;
+  const atalhoDoProximo =
+    d && d.situacao !== 'conferido' ? (
+      <>
+        {' '}
+        <kbd className={KBD}>→</kbd> próximo.
+      </>
+    ) : null;
+  let pePintado: ReactNode = null;
+  if (certoDisponivel && bancada.certo) {
+    const { pao, passos: n } = bancada.certo;
+    const quais = [pao ? 'o pão' : null, n ? (n === 1 ? 'o passo' : `os ${n} passos`) : null].filter(Boolean).join(' e ');
+    pePintado = (
+      <>
+        {quais
+          ? `Um toque confirma o lanche inteiro: ${quais} ${pao && n ? 'viram exemplos' : n > 1 ? 'viram exemplos' : 'vira exemplo'}.`
+          : 'Um toque confirma o lanche: nenhum passo tem leitura, ele conta só para o acerto.'}{' '}
+        <kbd className={KBD}>Enter</kbd> confirma{atalhoDoProximo ? ' ·' : '.'}
+        {atalhoDoProximo}
+      </>
+    );
+  } else if (esperaEscolha) {
+    pePintado =
+      (bancada.resultado?.paresQueBatem ?? 0) > 1 ? (
+        <>Escolha na lista qual pedido era, ou corrija um passo.{atalhoDoProximo}</>
+      ) : (
+        <>Escolha qual lanche era (na lista do KDS ou em “Qual lanche era?”), ou corrija um passo.{atalhoDoProximo}</>
+      );
+  }
+
   return (
     <Gaveta
       larga
+      ampla={bancada.ativa || (!d && porPassos)}
       titulo={titulo}
       descricao={descricao}
       ocupado={ocupado !== null}
       aoFechar={aoFechar}
       rodape={
         <>
-          <p className={`${AJUDA} min-w-0 flex-[1_1_200px]`} data-pe-da-conferencia>
-            {pe}
+          <p id={`${p}-pe`} className={`${AJUDA} min-w-0 flex-[1_1_200px]`} data-pe-da-conferencia>
+            {pePintado ?? pe}
           </p>
-          {d && d.situacao !== 'conferido' && (
-            <Botao onClick={() => void pular()} ocupado={ocupado === 'pular'} disabled={ocupado !== null}>
-              Pular
+          {bancada.ativa && d && (
+            <Botao onClick={corrigir} disabled={ocupado !== null} data-corrigir>
+              <Pencil className="h-[15px] w-[15px]" aria-hidden />
+              Corrigir
             </Botao>
           )}
-          <Botao
-            id={`${p}-salvar`}
-            variante={manter ? 'secundario' : 'primario'}
-            onClick={() => void salvar()}
-            ocupado={ocupado === 'salvar'}
-            disabled={ocupado !== null || !d || !produtoEscolhido}
-          >
-            {rever ? (manter ? 'Continua não sendo um lanche' : 'Salvar a revisão') : d?.situacao === 'conferido' ? 'Salvar de novo' : 'Salvar e ir para o próximo'}
-          </Botao>
+          {d && d.situacao !== 'conferido' && (
+            <Botao
+              onClick={() => void pular()}
+              ocupado={ocupado === 'pular'}
+              disabled={ocupado !== null}
+              aria-keyshortcuts={bancada.ativa ? 'ArrowRight' : undefined}
+            >
+              {bancada.ativa ? (
+                <>
+                  Próximo
+                  <ArrowRight className="h-[15px] w-[15px]" aria-hidden />
+                </>
+              ) : (
+                'Pular'
+              )}
+            </Botao>
+          )}
+          {mostrarSalvar && (
+            <Botao
+              id={`${p}-salvar`}
+              variante={manter || certoDisponivel ? 'secundario' : 'primario'}
+              onClick={() => void salvar()}
+              ocupado={ocupado === 'salvar'}
+              disabled={ocupado !== null || !d || !produtoEscolhido}
+            >
+              {rever ? (manter ? 'Continua não sendo um lanche' : 'Salvar a revisão') : d?.situacao === 'conferido' ? 'Salvar de novo' : 'Salvar e ir para o próximo'}
+            </Botao>
+          )}
+          {certoDisponivel && bancada.alvo && (
+            <Botao
+              variante="primario"
+              onClick={() => void certo()}
+              ocupado={ocupado === 'certo'}
+              disabled={ocupado !== null}
+              aria-keyshortcuts="Enter"
+              className="max-w-full !whitespace-normal py-2"
+              data-certo
+            >
+              {ocupado !== 'certo' && <Check className="h-[15px] w-[15px] shrink-0" aria-hidden />}
+              {/* o nome do lanche quebra a linha: o botão não passa da borda em 320 px */}
+              <span className="min-w-0 break-words text-left leading-tight">Certo, é o {bancada.alvo.produto}</span>
+              <kbd className={`${KBD} shrink-0 max-md:hidden`} aria-hidden>
+                Enter
+              </kbd>
+            </Botao>
+          )}
+          {esperaEscolha && (
+            <Botao variante="primario" disabled aria-describedby={`${p}-pe`}>
+              {(bancada.resultado?.paresQueBatem ?? 0) > 1 ? 'Escolha o pedido' : 'Escolha o lanche'}
+            </Botao>
+          )}
         </>
       }
     >
@@ -589,7 +750,7 @@ export function GavetaDoLanche({
       )}
       {!d && !erro && <Ossos alturas={[90, 140, 140]} />}
       {d && (
-        <div className="flex flex-col gap-5" data-lanche={d.id}>
+        <div ref={raiz} className="flex flex-col gap-5" data-lanche={d.id}>
           {d.situacao !== 'conferido' && d.porPassos && d.motivo === 'duvida' && (
             <Alerta tom="atencao" icone={Info}>
               <b className="font-semibold">Em algum passo o Farol ficou com pouca certeza, ou achou que não era ingrediente.</b> Os cartões com a borda
@@ -628,6 +789,9 @@ export function GavetaDoLanche({
               </p>
             </div>
           )}
+
+          {/* ───────────── a bancada pintada: o vídeo, os pedidos abertos no KDS e o que o Farol leu ───────────── */}
+          <ConferenciaPintada id={`${p}-bp`} fuso={fuso} b={bancada} />
 
           {/* ───────────── qual lanche era ───────────── */}
           <section className="flex flex-col gap-2.5" aria-labelledby={`${p}-qual`}>

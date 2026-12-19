@@ -2068,6 +2068,62 @@ export const treinoApi = {
     }),
 };
 
+// ───────────────── os pedidos abertos no KDS (B1 da bancada pintada, migration 065) ─────────────────
+
+/** Um item do pedido como a cozinha lê: o produto do Regem, as retiradas e os adicionais. Sem dado de cliente. */
+export type ItemAbertoNoKds = {
+  id: string | null;
+  /** O produto no Regem: é o id do produto da base de fichas quando as fichas vêm do Regem. */
+  produtoId: string | null;
+  fichaId: string | null;
+  descricao: string;
+  quantidade: number;
+  variacao: string | null;
+  escolhas: Array<{ tipo: 'adicionar' | 'remover'; nome: string; vezes: number }>;
+  /** As escolhas em texto, como a cozinha lê ("+ 2x Bacon · sem Cebola"); nulo quando já vêm na descrição. */
+  escolhasEmTexto: string | null;
+  observacao: string | null;
+  /** Saiu da venda depois de entrar na fila. */
+  removido: boolean;
+};
+
+export type PedidoAbertoNoKds = {
+  id: string;
+  numero: number | null;
+  origem: string | null;
+  canal: string | null;
+  consumo: string | null;
+  etapa: 'recebido' | 'preparo' | 'pronto' | 'entregue' | 'cancelado';
+  alterado: boolean;
+  entrouEm: string;
+  saiuEm: string | null;
+  canceladoEm: string | null;
+  itens: ItemAbertoNoKds[];
+};
+
+/**
+ * A leitura da fila do Regem pela nuvem: `ligada` = a loja está ligada ao Regem; `guardandoDesde` = a primeira leitura
+ * que guardou pedidos (antes dela, a nuvem não tem a fila); `lidaEm` = a última leitura que deu certo; `desfecho` = o
+ * resultado da última tentativa (a de agora, deu certo ou não).
+ */
+export type LeituraDaCozinha = {
+  ligada: boolean;
+  guardandoDesde: string | null;
+  lidaEm: string | null;
+  desfecho: 'lida' | 'nada_mudou' | 'sem_regem' | 'sem_escopo' | 'falhou' | null;
+};
+
+export type PedidosAbertosNoKds = { em: string; leitura: LeituraDaCozinha; pedidos: PedidoAbertoNoKds[] };
+
+export const cozinhaApi = {
+  /**
+   * O que estava aberto no KDS num instante, do que a nuvem guardou da fila do Regem (`contratos/pedidos-abertos-no-kds.json`).
+   * `em` com o fuso escrito ("…Z" ou "-03:00"): sem ele a API recusa.
+   */
+  abertos: (lojaId: string, em: string) =>
+    pedir<PedidosAbertosNoKds>(`/lojas/${lojaId}/cozinha/abertos?em=${encodeURIComponent(em)}`),
+};
+
 // ───────────────────────── marcar ingredientes (A24 F3, migration 055) ─────────────────────────
 
 /** Por que a loja escolheu o recorte: o juiz teve dúvida, um pouco de cada ingrediente, ou o começo da peça (o pão). */
