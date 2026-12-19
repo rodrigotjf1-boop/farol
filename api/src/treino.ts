@@ -724,23 +724,48 @@ export function exemplosForaDasFichas(etapas: EtapaLida[], conferencia: Conferen
  * leitura da loja o reconheceu antes da conferência (disse um nome só, e era ele).
  */
 export function aprendizado(conferidos: Array<{ etapas: EtapaLida[]; conferencia: Conferencia }>): Record<string, { presente: number; reconheceu: number }> {
+  return contarReconhecidos(conferidos, Infinity);
+}
+
+/**
+ * O mesmo, só nos últimos `janela` lanches conferidos em que cada ingrediente estava (B2: "reconhece 46 dos últimos
+ * 50"). `conferidos` do mais novo para o mais antigo (`conferido_em desc`).
+ */
+export function aprendizadoRecente(
+  conferidos: Array<{ etapas: EtapaLida[]; conferencia: Conferencia }>,
+  janela: number,
+): Record<string, { presente: number; reconheceu: number }> {
+  return contarReconhecidos(conferidos, janela);
+}
+
+/** Em que ingredientes o lanche conferido tinha, e quais a leitura reconheceu antes da conferência. Pela chave. */
+function presentesNoLanche(etapas: EtapaLida[], conferencia: Conferencia): Map<string, { nome: string; reconheceu: boolean }> {
+  const presentes = new Map<string, { nome: string; reconheceu: boolean }>();
+  for (const x of ensinoDasEtapas(etapas, conferencia)) {
+    for (const nome of x.nomes) {
+      const k = chaveDoIngrediente(nome);
+      const ja = presentes.get(k);
+      const desta = x.reconheceu && x.daLeitura !== null && chaveDoIngrediente(x.daLeitura) === k;
+      presentes.set(k, { nome: ja?.nome ?? nome, reconheceu: (ja?.reconheceu ?? false) || desta });
+    }
+  }
+  for (const [nome, f] of Object.entries(conferencia.faltas)) {
+    const k = chaveDoIngrediente(nome);
+    if (f === 'naoviu' && !presentes.has(k)) presentes.set(k, { nome, reconheceu: false });
+  }
+  return presentes;
+}
+
+function contarReconhecidos(
+  conferidos: Array<{ etapas: EtapaLida[]; conferencia: Conferencia }>,
+  janela: number,
+): Record<string, { presente: number; reconheceu: number }> {
   const conta: Record<string, { presente: number; reconheceu: number; nome: string }> = {};
   for (const { etapas, conferencia } of conferidos) {
-    const presentes = new Map<string, { nome: string; reconheceu: boolean }>();
-    for (const x of ensinoDasEtapas(etapas, conferencia)) {
-      for (const nome of x.nomes) {
-        const k = chaveDoIngrediente(nome);
-        const ja = presentes.get(k);
-        const desta = x.reconheceu && x.daLeitura !== null && chaveDoIngrediente(x.daLeitura) === k;
-        presentes.set(k, { nome: ja?.nome ?? nome, reconheceu: (ja?.reconheceu ?? false) || desta });
-      }
-    }
-    for (const [nome, f] of Object.entries(conferencia.faltas)) {
-      const k = chaveDoIngrediente(nome);
-      if (f === 'naoviu' && !presentes.has(k)) presentes.set(k, { nome, reconheceu: false });
-    }
-    for (const [k, p] of presentes) {
+    for (const [k, p] of presentesNoLanche(etapas, conferencia)) {
       const c = (conta[k] ??= { presente: 0, reconheceu: 0, nome: p.nome });
+      // a janela cheia: os lanches mais antigos com ele já não contam
+      if (c.presente >= janela) continue;
       c.presente += 1;
       if (p.reconheceu) c.reconheceu += 1;
     }

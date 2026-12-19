@@ -69,6 +69,7 @@ import {
   vistosPorPasso,
   type RespostasPorPasso,
 } from './conferencia-por-passo';
+import { passosNaMeta, REGUA_PADRAO } from './meta-do-ingrediente';
 import { nasFichas, ondeEntra, type VocabularioDoNome } from './nome-nas-fichas';
 import { textoDoAlvo } from './pedidos-no-kds';
 import { QuadroDaFoto, type FotoNoQuadro } from './quadro-da-foto';
@@ -259,6 +260,11 @@ export function GavetaDoLanche({
   // lido por passos que tem os recortes; nos outros, `ativa` é falso e a gaveta fica como era
   const horaDe = useCallback((iso: string) => horaComSegundos(iso, fuso), [fuso]);
   const bancada = useBancadaPintada({ d, lojaId, porPasso, paoLido, horaDe });
+  // B2: os passos lidos como um ingrediente na meta não são cobrados (1 em 20 continua, pelo sorteio do lanche e do passo)
+  const naMeta = useMemo(
+    () => (d?.porPassos ? passosNaMeta(d.id, d.etapas, d.naMeta ?? [], REGUA_PADRAO.confereUmEm, d.outrosNomes) : new Set<number>()),
+    [d],
+  );
   const raiz = useRef<HTMLDivElement>(null);
   // o passo PODE ser o pão: a tampa que chega por cima (na noite de 22/10, 104 de 588 passos). O dono, 23/10: "pergunta se
   // é carne 56, porém é um pão de dois cortes e não tem na lista". Os pães vão no fim, depois dos ingredientes.
@@ -619,7 +625,7 @@ export function GavetaDoLanche({
         .filter(Boolean)
         .join(' · ')
     : undefined;
-  const faltamPassos = d?.porPassos ? faltamPorPasso(d.etapas, porPasso) : 0;
+  const faltamPassos = d?.porPassos ? faltamPorPasso(d.etapas, porPasso, naMeta) : 0;
   // a fila para rever (o protótipo aprovado em 06/11/2026): a API diz se o lanche está nela, e por qual ingrediente
   const rever = d?.situacao === 'conferido' && d.produto === null ? (d.rever ?? null) : null;
   const manter = !!rever && escolha === '__nao';
@@ -873,6 +879,7 @@ export function GavetaDoLanche({
                 horaDe={(iso) => horaComSegundos(iso, fuso)}
                 aoAbrirRecorte={(i) => setQuadro(passosDoQuadro.indexOf(i))}
                 dicaDoPasso={dicaDoPasso}
+                naMeta={naMeta}
               />
               {quadro !== null && passosNoQuadro[quadro] && (
                 <QuadroDaFoto fotos={passosNoQuadro} indice={quadro} aoIr={setQuadro} aoFechar={() => setQuadro(null)} />

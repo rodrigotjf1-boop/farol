@@ -29,6 +29,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
+import { coresDosIngredientes, ehCor, ehPaoK, ITENS_DA_LOJA, juntarItens, META_PADRAO, metaQueVale, METAS, type ItemDoBanco } from '../cor-e-meta.js';
 import { lerBase } from '../fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase, MAX_FOTOS_POR_INGREDIENTE, MAX_LEGENDA, type IngredienteDaLoja } from '../ingredientes.js';
 import { chaveQueConta, outrosNomesDaLoja } from '../outros-nomes.js';
@@ -38,23 +39,6 @@ import { sessaoDe, type Sessao } from './sessao.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type FotoNaLista = { id: string; largura: number | null; altura: number | null; legenda: string | null; criadoEm: string };
-type ItemDoBanco = { id: string; nome: string; tipo: 'item' | 'fora'; visivel: boolean; fotos: FotoNaLista[]; exemplos: number };
-
-// Os itens da loja, com as fotos (sem os bytes) e quantos exemplos da bancada cada um tem — e os exemplos dos nomes
-// escritos à mão fora das fichas (tipo 'fora', migration 053), que só contam quando o nome vale.
-const ITENS_DA_LOJA = `
-  select b.id, b.nome, b.tipo, b.visivel,
-         coalesce((
-           select jsonb_agg(jsonb_build_object('id', f.id, 'largura', f.largura, 'altura', f.altura,
-                                               'legenda', f.legenda, 'criadoEm', f.criado_em)
-                            order by f.criado_em, f.id)
-             from base_frame f
-            where f.base_id = b.id and f.origem = 'foto'
-         ), '[]'::jsonb) as fotos,
-         (select count(*)::int from base_frame f where f.base_id = b.id and f.origem = 'bancada') as exemplos
-    from base_conhecimento b
-   where b.loja_id = $1 and b.tipo in ('item', 'fora')`;
 
 export function rotasDeIngredientes(app: FastifyInstance, pool: pg.Pool): void {
   /** Quem vê os ingredientes: quem acompanha a loja. `paraMexer` = tirar, esconder, juntar, apagar. */
@@ -142,36 +126,17 @@ export function rotasDeIngredientes(app: FastifyInstance, pool: pg.Pool): void {
     const ingredientes = await ingredientesDaLoja(pool, s, id);
     if (!ingredientes) return naoAchei(resposta, 'não existe essa loja');
     const [itens, outros] = await Promise.all([pool.query<ItemDoBanco>(ITENS_DA_LOJA, [id]).then((r) => r.rows), outrosNomesDaLoja(pool, id)]);
-    // O mesmo ingrediente escrito de dois jeitos ("Pão de Brioche" na conferência, "Pão Brioche" na ficha) são dois
-    // registros com a mesma chave: na lista é um só, com as fotos e os exemplos somados. Quem manda (o id, o "não se vê
-    // de cima") é o registro com o nome da ficha; sem ele, o que tem mais fotos e exemplos. O OUTRO NOME (migration
-    // 053: "Hambúrguer", juntado ao "Blend da casa") soma no ingrediente das fichas do mesmo jeito. O exemplo do nome
-    // escrito à mão (tipo 'fora') só entra quando o nome vale — e nunca vira órfão nem manda no ingrediente.
+    // os registros do mesmo ingrediente (outro jeito de escrever, outro nome) somam num só: `juntarItens`
     const nasFichas = new Set(ingredientes.map((i) => chaveDoIngrediente(i.nome)));
-    const porChave = new Map<string, ItemDoBanco[]>();
-    for (const i of itens) {
-      const k = chaveQueConta(i.nome, outros);
-      if (i.tipo === 'fora' && !nasFichas.has(k)) continue;
-      porChave.set(k, [...(porChave.get(k) ?? []), i]);
-    }
-    const juntos = (nome: string) => {
-      const grupo = porChave.get(chaveDoIngrediente(nome));
-      if (!grupo) return null;
-      const doIngrediente = grupo.filter((i) => i.tipo === 'item');
-      const exato = doIngrediente.find((i) => i.nome.trim().toLowerCase() === nome.trim().toLowerCase());
-      const principal = exato ?? [...doIngrediente].sort((a, b) => b.fotos.length + b.exemplos - (a.fotos.length + a.exemplos))[0];
-      return {
-        id: principal?.id ?? null,
-        visivel: principal?.visivel ?? true,
-        fotos: grupo.flatMap((i) => i.fotos),
-        exemplos: grupo.reduce((s, i) => s + i.exemplos, 0),
-      };
-    };
+    const juntos = juntarItens(ingredientes, itens, outros);
+    const cores = coresDosIngredientes(ingredientes, juntos);
 
     return {
       limiteDeFotos: MAX_FOTOS_POR_INGREDIENTE,
-      /** Tirar foto, "não se vê de cima", juntar e apagar órfão: a tela mostra o botão ou a frase. */
+      /** Tirar foto, "não se vê de cima", juntar e apagar órfão, a cor e a meta: a tela mostra o botão ou a frase. */
       podeConfigurar: podeConfigurar(s),
+      /** As metas que a gaveta oferece e a que vale sem escolha (B2). */
+      metas: { opcoes: [...METAS], padrao: META_PADRAO },
       ingredientes: ingredientes.map((i) => {
         const item = juntos(i.nome);
         return {
@@ -181,6 +146,11 @@ export function rotasDeIngredientes(app: FastifyInstance, pool: pg.Pool): void {
           visivel: item?.visivel ?? true,
           fotos: item?.fotos ?? [],
           exemplos: item?.exemplos ?? 0,
+          /** A cor da caixa no vídeo (a escolhida, senão a automática); nula = não tem (o pão, o que não se vê). */
+          cor: cores.get(chaveDoIngrediente(i.nome)) ?? null,
+          /** Falso = a cor é a automática. */
+          corEscolhida: !!item?.corSalva,
+          meta: metaQueVale(item?.metaSalva),
         };
       }),
       /** O que saiu das fichas e ainda tem foto ou exemplo: espera alguém juntar ao nome novo, ou apagar. */
@@ -312,6 +282,71 @@ export function rotasDeIngredientes(app: FastifyInstance, pool: pg.Pool): void {
       return { nome: ingrediente.nome, itemId: r.rows[0].id as string, visivel: r.rows[0].visivel as boolean };
     });
   });
+
+  // ───────────────────── a cor e a meta (B2) ─────────────────────
+
+  /**
+   * A cor ou a meta, gravada no registro com o nome da ficha. O pão (vai pela ficha) e o que não se vê de cima não têm
+   * caixa no vídeo: nem cor, nem meta.
+   */
+  async function gravarCorOuMeta(
+    req: FastifyRequest,
+    resposta: FastifyReply,
+    campo: 'cor' | 'meta',
+    ler: (corpo: Record<string, unknown>) => { valor: string | number | null } | { erro: string },
+  ) {
+    const s = await quem(req, resposta, campo === 'cor' ? 'escolhe a cor do ingrediente' : 'muda a meta do ingrediente');
+    if (!s) return;
+    const { id } = req.params as { id: string };
+    if (!UUID.test(id)) return invalido(resposta, 'id inválido');
+    const corpo = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof corpo.nome !== 'string' || !corpo.nome.trim()) return invalido(resposta, 'diga qual é o ingrediente');
+    const lido = ler(corpo);
+    if ('erro' in lido) return invalido(resposta, lido.erro);
+    const nome = corpo.nome;
+
+    return responder(resposta, async (cliente) => {
+      const ingredientes = await ingredientesDaLoja(cliente, s, id);
+      if (!ingredientes) return recusar(404, 'nao_encontrado', 'não existe essa loja');
+      const ingrediente = acharNaFichas(ingredientes, nome);
+      if (!ingrediente) return recusar(404, 'ingrediente_nao_encontrado', 'este ingrediente não está nas fichas da loja');
+      if (ehPaoK(chaveDoIngrediente(ingrediente.nome))) {
+        return recusar(409, 'pao_pela_ficha', 'o pão vai pela ficha do lanche: tem cor fixa e não tem meta');
+      }
+      const naoSeVe = `${ingrediente.nome} não se vê de cima: não tem caixa no vídeo, nem cor, nem meta`;
+      // o "não se vê de cima" que vale é o da lista (o registro que manda, `juntarItens`), lido antes de gravar
+      const itens = (await cliente.query<ItemDoBanco>(ITENS_DA_LOJA, [id])).rows;
+      const junto = juntarItens(ingredientes, itens, await outrosNomesDaLoja(cliente, id))(ingrediente.nome);
+      if (junto && !junto.visivel) return recusar(409, 'nao_se_ve', naoSeVe);
+      // a coluna é fixa (`cor` ou `meta`), nunca vinda do corpo
+      const r = await cliente.query(
+        `insert into base_conhecimento (loja_id, tipo, nome, ${campo}) values ($1, 'item', $2, $3)
+         on conflict (loja_id, tipo, lower(btrim(nome))) do update set ${campo} = excluded.${campo}, atualizado_em = now()
+         returning id, visivel, cor, meta`,
+        [id, ingrediente.nome, lido.valor],
+      );
+      const linha = r.rows[0] as { id: string; visivel: boolean; cor: string | null; meta: number | null };
+      if (!linha.visivel) return recusar(409, 'nao_se_ve', naoSeVe);
+      return campo === 'cor'
+        ? { nome: ingrediente.nome, itemId: linha.id, cor: linha.cor }
+        : { nome: ingrediente.nome, itemId: linha.id, meta: metaQueVale(linha.meta) };
+    });
+  }
+
+  app.put('/v1/lojas/:id/ingredientes/cor', (req, resposta) =>
+    gravarCorOuMeta(req, resposta, 'cor', (corpo) =>
+      ehCor(corpo.cor) ? { valor: corpo.cor } : { erro: 'cor: uma das 12 da paleta (vermelho, laranja, ambar, amarelo, lima, verde, turquesa, ciano, azul, anil, violeta, magenta)' },
+    ),
+  );
+
+  app.put('/v1/lojas/:id/ingredientes/meta', (req, resposta) =>
+    gravarCorOuMeta(req, resposta, 'meta', (corpo) =>
+      // só um número da lista: "100" em texto, 99 ou 100.5 não viram uma meta por engano. O padrão se grava como nulo
+      typeof corpo.meta === 'number' && (METAS as readonly number[]).includes(corpo.meta)
+        ? { valor: corpo.meta === META_PADRAO ? null : corpo.meta }
+        : { erro: `meta: ${METAS.join(', ')}` },
+    ),
+  );
 
   // ───────────────────── o ingrediente que saiu das fichas ─────────────────────
 

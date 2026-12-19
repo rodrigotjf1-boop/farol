@@ -23,6 +23,7 @@ import { chaveDoIngrediente } from '../src/ingredientes.js';
 import { apagarQuadrosVencidos, LIMITE_DOS_CONFERIDOS } from '../src/rotas/treino.js';
 import {
   aprendizado,
+  aprendizadoRecente,
   ensinoDasEtapas,
   exemplosDaConferencia,
   exemplosDeNada,
@@ -198,6 +199,24 @@ describe('o lanche lido e a conta da ficha (sem banco)', () => {
     assert.deepEqual(a['Bacon fatiado'], { presente: 1, reconheceu: 0 });
     assert.deepEqual(a['Sal'], { presente: 1, reconheceu: 0 }, 'estava lá e a leitura não viu');
     assert.equal(a['Cebola roxa']?.presente, 1);
+  });
+
+  it('"reconhece N dos últimos 50" (B2): do mais novo para o mais antigo, só os lanches em que ele estava', () => {
+    const c1 = lerConferencia({ produto: 'X-Burger', etapas: [{ v: 'certo' }, { v: 'certo' }, { v: 'certo' }, { v: 'certo' }, { v: 'outro', nome: 'Bacon fatiado' }, null] }, ETAPAS, BASE);
+    const c2 = lerConferencia({ produto: 'X-Burger', etapas: [{ v: 'certo' }, { v: 'outro', nome: 'Blend da casa' }, null, null, null, null] }, ETAPAS, BASE);
+    assert.ok(!('problema' in c1) && !('problema' in c2));
+    // os 3 mais novos erraram o blend; depois, 60 que acertaram
+    const lista = [...Array.from({ length: 3 }, () => ({ etapas: ETAPAS, conferencia: c2 })), ...Array.from({ length: 60 }, () => ({ etapas: ETAPAS, conferencia: c1 }))];
+    const r = aprendizadoRecente(lista, 50);
+    assert.deepEqual(r['Blend da casa'], { presente: 50, reconheceu: 47 });
+    assert.deepEqual(r['Pão brioche'], { presente: 50, reconheceu: 50 });
+    // o bacon só está nos 60 de trás: a janela dele são 50 deles
+    assert.deepEqual(r['Bacon fatiado'], { presente: 50, reconheceu: 0 });
+    // os mesmos 63 ao contrário: os 3 que erraram já ficam fora da janela
+    assert.deepEqual(aprendizadoRecente([...lista].reverse(), 50)['Blend da casa'], { presente: 50, reconheceu: 50 });
+    // janela maior que a lista = o aprendizado de sempre
+    assert.deepEqual(aprendizadoRecente(lista, 1000), aprendizado(lista));
+    assert.deepEqual(aprendizado(lista)['Blend da casa'], { presente: 63, reconheceu: 60 });
   });
 
   it('quantas vezes o ingrediente entra: o que se conta de cima', () => {
@@ -691,6 +710,89 @@ describe('o treinamento da bancada (Postgres real)', { skip: !URL_DO_BANCO && 's
       pontos: [1, 2, 3, 4, 5].map((passos) => ({ passos, certos: 1, entre: 1, deVez: 1 })),
       noFim: 1,
     });
+  });
+
+  it('a cor e a meta (B2): a cor de cada um no lanche; na meta, com os exemplos e 9 em 10 nos últimos 50', async () => {
+    const d0 = (await umLanche(lancheId)).json();
+    assert.deepEqual(d0.naMeta, [], 'ninguém na meta ainda');
+    assert.equal(d0.cores['Pão brioche'], undefined, 'o pão vai pela ficha');
+    assert.equal(d0.cores['Blend da casa'], 'vermelho');
+    const cores = Object.values(d0.cores) as string[];
+    assert.equal(new Set(cores).size, cores.length, 'no mesmo lanche, nenhuma repete');
+    const l0 = (await lista()).json();
+    assert.deepEqual(l0.bancada, { janela: 50, acerto: 45, confereUmEm: 20, metaPadrao: 100 });
+    assert.deepEqual(l0.recentes['Queijo prato'], { presente: 1, reconheceu: 1 });
+
+    // mais 55 lanches conferidos (o queijo reconhecido; o bacon, não), e o queijo e o bacon com 50 exemplos. Nos 6 mais
+    // antigos, a leitura não reconheceu o queijo: contados do mais antigo, ou todos, ele não estaria na meta
+    const itens = (
+      await pool.query<{ id: string; nome: string }>(
+        `select id, nome from base_conhecimento where loja_id = $1 and tipo = 'item' and lower(btrim(nome)) in ('queijo prato', 'bacon fatiado')`,
+        [lojaId],
+      )
+    ).rows;
+    assert.equal(itens.length, 2);
+    const ids = itens.map((i) => i.id);
+    const queijo = itens.find((i) => i.nome === 'Queijo prato')!.id;
+    const copias = await pool.query<{ id: string }>(
+      `insert into treino_lanche (gravacao_id, loja_id, chave, aberto_em, fechou_em, leitura, situacao, resposta, produto, palpite, acertou, conferido_em)
+       select gravacao_id, loja_id, chave || '-b2-' || g, aberto_em, fechou_em, leitura, situacao, resposta, produto, palpite, acertou,
+              conferido_em - g * interval '1 minute'
+         from treino_lanche, generate_series(1, 55) g where id = $1
+       returning id`,
+      [lancheId],
+    );
+    // a etapa 3 (o queijo, "certo") vira "era outro: Queijo prato" — estava lá, e a leitura não o reconheceu
+    const errados = await pool.query(
+      `update treino_lanche set resposta = jsonb_set(resposta, '{etapas,3}', '{"v": "outro", "nome": "Queijo prato"}')
+        where id in (select id from treino_lanche where id = any($1::uuid[]) order by conferido_em limit 6)`,
+      [copias.rows.map((c) => c.id)],
+    );
+    const frames = await pool.query<{ id: string }>(
+      `insert into base_frame (base_id, origem, imagem, tipo, etapa)
+       select base_id, origem, imagem, tipo, etapa from base_frame, generate_series(1, 49) where lanche_id = $1 and base_id = any($2::uuid[])
+       returning id`,
+      [lancheId, ids],
+    );
+    assert.deepEqual([copias.rowCount, errados.rowCount, frames.rowCount], [55, 6, 98]);
+    try {
+      const l1 = (await lista()).json();
+      assert.deepEqual(l1.recentes['Queijo prato'], { presente: 50, reconheceu: 50 }, 'os 50 mais novos');
+      assert.deepEqual(l1.recentes['Bacon fatiado'], { presente: 50, reconheceu: 0 });
+      assert.deepEqual(l1.aprendizado['Queijo prato'], { presente: 56, reconheceu: 50 }, 'o de sempre conta todos');
+      assert.deepEqual((await umLanche(lancheId)).json().naMeta, [], 'a meta padrão é 100: 50 exemplos não bastam');
+
+      await pool.query('update base_conhecimento set meta = 50 where id = any($1::uuid[])', [ids]);
+      const d1 = (await umLanche(lancheId)).json();
+      assert.deepEqual(d1.naMeta, ['Queijo prato'], 'o bacon tem os exemplos, mas a leitura não o reconheceu');
+      assert.deepEqual(d1.cores, d0.cores, 'a meta não mexe na cor');
+
+      // um a menos dos exemplos da meta: sai
+      await pool.query('delete from base_frame where id = (select id from base_frame where id = any($1::uuid[]) and base_id = $2 limit 1)', [
+        frames.rows.map((f) => f.id),
+        queijo,
+      ]);
+      const sobrou = (await pool.query(`select count(*)::int as n from base_frame where base_id = $1 and origem = 'bancada'`, [queijo])).rows[0].n;
+      assert.equal(sobrou, 49);
+      assert.deepEqual((await umLanche(lancheId)).json().naMeta, [], '49 exemplos, meta 50');
+      await pool.query(
+        `insert into base_frame (base_id, origem, imagem, tipo) select base_id, origem, imagem, tipo from base_frame where base_id = $1 and origem = 'bancada' limit 1`,
+        [queijo],
+      );
+      assert.deepEqual((await umLanche(lancheId)).json().naMeta, ['Queijo prato'], 'de volta aos 50');
+
+      // não se vê de cima: sem cor e fora da meta
+      await pool.query('update base_conhecimento set visivel = false where id = $1', [queijo]);
+      const d2 = (await umLanche(lancheId)).json();
+      assert.deepEqual([d2.naMeta, d2.cores['Queijo prato']], [[], undefined]);
+      assert.ok(d2.naoSeVe.includes('queijo prato') || d2.naoSeVe.includes('Queijo prato'));
+    } finally {
+      await pool.query('update base_conhecimento set meta = null, visivel = true where id = any($1::uuid[])', [ids]);
+      // as cópias não têm lanche (as do lanche de verdade têm)
+      await pool.query(`delete from base_frame where base_id = any($1::uuid[]) and origem = 'bancada' and lanche_id is null`, [ids]);
+      await pool.query('delete from treino_lanche where id = any($1::uuid[])', [copias.rows.map((c) => c.id)]);
+    }
+    assert.deepEqual((await lista()).json().recentes['Queijo prato'], { presente: 1, reconheceu: 1 }, 'tudo de volta');
   });
 
   it('conferir de novo troca os exemplos; mandar de novo o lanche conferido não muda nada', async () => {

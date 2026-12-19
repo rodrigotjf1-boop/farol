@@ -1769,12 +1769,23 @@ export type IngredienteDaLoja = {
   fotos: FotoDoIngrediente[];
   /** Os recortes que a conferência do treinamento guarda (fatias T4 e T5). */
   exemplos: number;
+  /**
+   * B2: a cor da caixa dele no vídeo (a id da paleta: a escolhida, senão a automática). Nula = não tem (o pão, o que
+   * não se vê de cima). Ausente na API de antes da B2.
+   */
+  cor?: string | null;
+  /** Falso = a cor é a automática. */
+  corEscolhida?: boolean;
+  /** B2: os exemplos da bancada que ele precisa para a meta (o padrão é 100). */
+  meta?: number;
 };
 
 export type IngredientesDaLoja = {
   limiteDeFotos: number;
-  /** Tirar foto, "não se vê", juntar e apagar. Quem decide é a API; isto só escolhe entre o botão e a frase. */
+  /** Tirar foto, "não se vê", juntar e apagar, a cor e a meta. Quem decide é a API; isto só escolhe entre o botão e a frase. */
   podeConfigurar: boolean;
+  /** B2: as metas que a gaveta oferece e a que vale sem escolha. Ausente na API de antes da B2. */
+  metas?: { opcoes: number[]; padrao: number };
   ingredientes: IngredienteDaLoja[];
   /** Os que saíram das fichas e ainda têm foto: esperam alguém juntar ao nome novo, ou apagar. */
   orfaos: Array<{ itemId: string; nome: string; fotos: FotoDoIngrediente[]; exemplos: number }>;
@@ -1800,6 +1811,20 @@ export const ingredientesApi = {
     pedir<{ nome: string; itemId: string; visivel: boolean }>(`/lojas/${lojaId}/ingredientes/visivel`, {
       method: 'PUT',
       body: JSON.stringify({ nome, visivel }),
+    }),
+
+  /** B2: a cor da caixa do ingrediente no vídeo (uma das 12 da paleta). */
+  cor: (lojaId: string, nome: string, cor: string) =>
+    pedir<{ nome: string; itemId: string; cor: string }>(`/lojas/${lojaId}/ingredientes/cor`, {
+      method: 'PUT',
+      body: JSON.stringify({ nome, cor }),
+    }),
+
+  /** B2: quantos exemplos da bancada o ingrediente precisa para a meta (uma das `metas.opcoes`). */
+  meta: (lojaId: string, nome: string, meta: number) =>
+    pedir<{ nome: string; itemId: string; meta: number }>(`/lojas/${lojaId}/ingredientes/meta`, {
+      method: 'PUT',
+      body: JSON.stringify({ nome, meta }),
     }),
 
   /** As fotos do órfão passam para um ingrediente das fichas. Passando do máximo, a API recusa e diz quantas tirar. */
@@ -1974,7 +1999,14 @@ export type TreinoDaLoja = {
   contas: { conferidos: number; eramLanche: number; acertou: number };
   /** Por ingrediente, nos conferidos: em quantos estava, e em quantos a leitura o reconheceu antes da conferência. */
   aprendizado: Record<string, { presente: number; reconheceu: number }>;
+  /** B2: o mesmo, só nos últimos `bancada.janela` lanches conferidos com cada ingrediente. Ausente na API de antes da B2. */
+  recentes?: Record<string, { presente: number; reconheceu: number }>;
+  /** B2: a régua da meta de cada ingrediente — a janela (50), quantos acertos nela (45), "confere 1 em" (20), a meta padrão. */
+  bancada?: ReguaDaMeta;
 };
+
+/** A régua da meta de cada ingrediente (B2): a mesma da API (`api/src/cor-e-meta.ts`). */
+export type ReguaDaMeta = { janela: number; acerto: number; confereUmEm: number; metaPadrao: number };
 
 /** Nulo = sem resposta (a etapa não ensina). `nome`: o que era, no "outro"; a API devolve nulo nos demais. */
 export type RespostaDaEtapa = { v: 'certo' | 'outro' | 'nada'; nome?: string | null } | null;
@@ -2024,6 +2056,10 @@ export type LancheParaConferir = Omit<LancheNaFila, 'etapas'> & {
   naoSeVe: string[];
   /** Está na fila para rever: o ingrediente que decide e o lanche. Nulo = não; ausente na API de antes de 06/11/2026. */
   rever?: MotivoDoRever | null;
+  /** B2: a cor de cada ingrediente no vídeo (o nome da ficha → a id da paleta). Ausente na API de antes da B2. */
+  cores?: Record<string, string>;
+  /** B2: os ingredientes na meta: a conferência não cobra o passo deles (confere 1 em 20). Ausente na API de antes da B2. */
+  naMeta?: string[];
 };
 
 export const treinoApi = {

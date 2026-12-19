@@ -19,6 +19,7 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 
 import { criarApp } from '../src/app.js';
+import { coresDosIngredientes } from '../src/cor-e-meta.js';
 import { contarBase, impressaoDaBase, type Base } from '../src/fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase, MAX_FOTOS_POR_INGREDIENTE } from '../src/ingredientes.js';
 import { MAX_BYTES_DA_FOTO } from '../src/rotas/inventario.js';
@@ -141,8 +142,14 @@ describe('os ingredientes e as fotos de referência (Postgres real)', { skip: !U
   let cookieVizinho = '';
 
   type Foto = { id: string; largura: number | null; altura: number | null; legenda: string | null; criadoEm: string };
-  type Ingrediente = { nome: string; produtos: unknown[]; itemId: string | null; visivel: boolean; fotos: Foto[]; exemplos: number };
-  type Lista = { limiteDeFotos: number; podeConfigurar: boolean; ingredientes: Ingrediente[]; orfaos: { itemId: string; nome: string; fotos: Foto[] }[] };
+  type Ingrediente = {
+    nome: string; produtos: unknown[]; itemId: string | null; visivel: boolean; fotos: Foto[]; exemplos: number;
+    cor: string | null; corEscolhida: boolean; meta: number;
+  };
+  type Lista = {
+    limiteDeFotos: number; podeConfigurar: boolean; ingredientes: Ingrediente[]; orfaos: { itemId: string; nome: string; fotos: Foto[] }[];
+    metas: { opcoes: number[]; padrao: number };
+  };
 
   async function entrar(tenant: string, email: string, nivel: string) {
     await app.inject({
@@ -341,6 +348,90 @@ describe('os ingredientes e as fotos de referência (Postgres real)', { skip: !U
     assert.equal((await visivel({ nome: 'Sal', visivel: true })).json().visivel, true);
     assert.equal((await doIngrediente('Sal')).visivel, true);
     assert.equal((await doIngrediente('Queijo prato')).visivel, true, 'um não mexe no outro');
+  });
+
+  it('a cor e a meta (B2): a escolhida ou a automática, de quem configura; o pão e o que não se vê, não', async () => {
+    const cor = (corpo: Record<string, unknown>, comCookie = cookie) =>
+      app.inject({ method: 'PUT', url: `/v1/lojas/${lojaId}/ingredientes/cor`, headers: { cookie: comCookie }, payload: corpo });
+    const meta = (corpo: Record<string, unknown>, comCookie = cookie) =>
+      app.inject({ method: 'PUT', url: `/v1/lojas/${lojaId}/ingredientes/meta`, headers: { cookie: comCookie }, payload: corpo });
+    const guardado = async (itemId: string) => (await pool.query('select cor, meta from base_conhecimento where id = $1', [itemId])).rows[0];
+    const escolhidos = async () =>
+      (await pool.query('select count(*)::int as n from base_conhecimento where loja_id = $1 and (cor is not null or meta is not null)', [lojaId])).rows[0].n;
+
+    // sem escolha: a automática (a que menos aparece nos mesmos lanches), a meta padrão e as que a gaveta oferece
+    const antes = await lista();
+    assert.deepEqual(antes.metas, { opcoes: [50, 100, 120, 150, 200], padrao: 100 });
+    const auto = coresDosIngredientes(ingredientesDaBase(BASE), () => null);
+    for (const i of antes.ingredientes) {
+      assert.deepEqual([i.cor, i.corEscolhida, i.meta], [auto.get(chaveDoIngrediente(i.nome)) ?? null, false, 100], i.nome);
+    }
+    const de = (l: Lista, nome: string) => l.ingredientes.find((i) => i.nome === nome)!;
+    assert.equal(de(antes, 'Pão brioche').cor, null, 'o pão vai pela ficha');
+    assert.equal(de(antes, 'Blend da casa').cor, 'vermelho');
+    const doX = antes.ingredientes.filter((i) => i.cor !== null).map((i) => i.cor);
+    assert.equal(new Set(doX).size, doX.length, 'no mesmo lanche, nenhuma repete');
+
+    // as recusas
+    for (const torta of ['Vermelho', 'rosa', '', null, 3]) assert.equal((await cor({ nome: 'Queijo prato', cor: torta })).statusCode, 422, String(torta));
+    assert.equal((await cor({ cor: 'azul' })).statusCode, 422, 'sem o ingrediente');
+    for (const torta of [99, 100.5, '150', null, 0, 1000]) assert.equal((await meta({ nome: 'Queijo prato', meta: torta })).statusCode, 422, String(torta));
+    assert.equal((await cor({ nome: 'Queijo prato', cor: 'azul' }, cookieSupervisao)).statusCode, 403);
+    assert.equal((await meta({ nome: 'Queijo prato', meta: 150 }, cookieSupervisao)).statusCode, 403);
+    assert.equal((await cor({ nome: 'Queijo prato', cor: 'azul' }, cookieVizinho)).statusCode, 404);
+    assert.equal((await cor({ nome: 'Picles', cor: 'azul' })).statusCode, 404);
+    const pao = await cor({ nome: 'Pão brioche', cor: 'azul' });
+    assert.deepEqual([pao.statusCode, pao.json().erro], [409, 'pao_pela_ficha']);
+    assert.equal((await meta({ nome: 'Pão brioche', meta: 50 })).statusCode, 409);
+    assert.equal(await escolhidos(), 0, 'as recusas não gravaram nada');
+
+    // escolher: grava a do ingrediente; a dos outros não muda, mesmo repetindo a de um vizinho
+    const r = await cor({ nome: ' queijo PRATO ', cor: 'vermelho' });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual([r.json().nome, r.json().cor], ['Queijo prato', 'vermelho']);
+    const queijoId = r.json().itemId as string;
+    assert.deepEqual(await guardado(queijoId), { cor: 'vermelho', meta: null });
+    const depois = await lista();
+    assert.deepEqual([de(depois, 'Queijo prato').cor, de(depois, 'Queijo prato').corEscolhida, de(depois, 'Queijo prato').itemId], ['vermelho', true, queijoId]);
+    for (const i of depois.ingredientes) if (i.nome !== 'Queijo prato') assert.equal(i.cor, de(antes, i.nome).cor, i.nome);
+
+    // a meta: grava sem mexer na cor; o padrão se grava nulo
+    const m = await meta({ nome: 'Queijo prato', meta: 150 });
+    assert.equal(m.statusCode, 200, m.body);
+    assert.deepEqual([m.json().itemId, m.json().meta], [queijoId, 150]);
+    assert.deepEqual(await guardado(queijoId), { cor: 'vermelho', meta: 150 });
+    assert.equal(de(await lista(), 'Queijo prato').meta, 150);
+    const padrao = await meta({ nome: 'Queijo prato', meta: 100 });
+    assert.equal(padrao.json().meta, 100);
+    assert.deepEqual(await guardado(queijoId), { cor: 'vermelho', meta: null }, 'o padrão é nulo: mudar o padrão mudaria todos');
+    // o banco também recusa o que a rota recusa (migration 066)
+    await assert.rejects(pool.query(`update base_conhecimento set cor = 'rosa' where id = $1`, [queijoId]), /base_conhecimento_cor_da_paleta/);
+    await assert.rejects(pool.query('update base_conhecimento set meta = 5 where id = $1', [queijoId]), /base_conhecimento_meta_cabe/);
+
+    // "não se vê de cima": sem cor e sem meta; ao voltar a se ver, a escolhida volta
+    assert.equal((await visivel({ nome: 'Queijo prato', visivel: false })).statusCode, 200);
+    assert.deepEqual([(await cor({ nome: 'Queijo prato', cor: 'azul' })).json().erro, (await meta({ nome: 'Queijo prato', meta: 50 })).statusCode], ['nao_se_ve', 409]);
+    assert.equal(de(await lista(), 'Queijo prato').cor, null);
+    assert.deepEqual(await guardado(queijoId), { cor: 'vermelho', meta: null }, 'a recusa não mexeu');
+    assert.equal((await visivel({ nome: 'Queijo prato', visivel: true })).statusCode, 200);
+    assert.deepEqual([de(await lista(), 'Queijo prato').cor, de(await lista(), 'Queijo prato').corEscolhida], ['vermelho', true]);
+    await pool.query('update base_conhecimento set cor = null where id = $1', [queijoId]);
+
+    // o registro que manda é de outro jeito de escrever ("Cebola de roxa") e não se vê: escolher a cor não cria o
+    // registro com o nome da ficha — que se veria e passaria a mandar
+    const outroJeito = (
+      await pool.query(`insert into base_conhecimento (loja_id, tipo, nome, visivel) values ($1, 'item', 'Cebola de roxa', false) returning id`, [lojaId])
+    ).rows[0].id;
+    try {
+      assert.equal(de(await lista(), 'Cebola roxa').visivel, false);
+      const r2 = await cor({ nome: 'Cebola roxa', cor: 'azul' });
+      assert.deepEqual([r2.statusCode, r2.json().erro], [409, 'nao_se_ve']);
+      const criados = await pool.query(`select count(*)::int as n from base_conhecimento where loja_id = $1 and lower(btrim(nome)) = 'cebola roxa'`, [lojaId]);
+      assert.equal(criados.rows[0].n, 0, 'não criou o registro com o nome da ficha');
+      assert.equal(de(await lista(), 'Cebola roxa').visivel, false);
+    } finally {
+      await pool.query('delete from base_conhecimento where id = $1', [outroJeito]);
+    }
   });
 
   it('o ingrediente que sai das fichas vira órfão: junta-se ao nome novo, nunca descartando foto — ou apaga-se', async () => {
