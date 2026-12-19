@@ -11374,3 +11374,88 @@ mantém e a trava do `voltou`, as chaves e o `passos.json`), a suíte inteira do
 sujeira, o papel laminado, a mão e o braço é marcação do dono na conferência (a base da loja já tem 1.384 exemplos, e o
 juiz os usa com `FAROL_BANCADA_NADA_NO_JUIZ`); a correção do encaixe (ERR-174), depois de medir o `encaixe` das noites; a
 hora com o milésimo no `passos.json`, quando a B1 precisar; e as fases B1 a B4.
+
+## 19/12/2026 · B1: a bancada pintada no console e a fila da cozinha guardada (API + console; migration 065)
+
+**O pedido:** a fase B1 da bancada pintada (protótipo aprovado em 17/12, BA-1 a BA-10): a conferência por passos vira o
+vídeo dos recortes com o contorno de cada ingrediente na cor dele, ao lado dos pedidos que estavam abertos no KDS na hora
+do lanche, e um toque ("Certo", Enter) confirma o lanche inteiro. O dono, 18/12: "enquanto isso aplicamos o novo método
+que aprovamos".
+
+**O que muda na API** (migration 065, `api/src/cozinha-guardada.ts`, `api/src/rotas/cozinha-guardada.ts`):
+- **`pedido_da_cozinha`** (um pedido da fila por loja do Farol, chave = o id do pedido no Regem; itens, retiradas,
+  adicionais, entrou e saiu; nenhum dado de cliente) e **`cozinha_leitura`** (quando ler de novo, a vez, a versão do
+  Regem e o desfecho de cada loja);
+- a nuvem lê `GET /integracao/producao` de cada loja ligada ao Regem (BA-8): de 30 em 30 s com movimento (até 30 min
+  depois da última mudança da fila), de 5 em 5 min parada, 2 min depois de uma falha, 1 hora sem a ligação ou sem o
+  escopo da fila; o relógio olha a cada 10 s quais lojas chegaram na hora, até 20 por volta, e cada loja é lida por uma
+  volta só (a vez em `lendo_desde`, pega numa instrução com `for update skip locked`; a vez esquecida vence em 2 min);
+  "nada mudou" pela versão do Regem; a volta que perdeu a vez no meio não grava nada; o pedido sai 30 dias depois de
+  entrar;
+- a rota **`GET /v1/lojas/:id/cozinha/abertos?em=<instante com fuso>`**: os pedidos abertos naquele instante (entraram
+  até ele, nas 24 horas antes, e não saíram nem foram cancelados antes; o que nunca saiu deixa de contar 60 min depois
+  de entrar, como na BA-5), na ordem da entrada, com a situação da leitura (ligada, guardando desde, a última leitura que
+  deu certo e o desfecho da última tentativa); só quem confere o treino da loja (401 sem sessão, 403 outra loja ou outro
+  nível, 422 o instante sem fuso, 404 a loja que não existe); contrato `contratos/pedidos-abertos-no-kds.json`.
+
+**O que muda no console** (Lojas › Treinamento, a gaveta do lanche por passos que tem recortes):
+- a gaveta mais larga (até 1000 px ou 84% da tela; abaixo de 1100 px de tela, a largura toda; no celular, a folha de
+  baixo de sempre);
+- **o vídeo pintado** (`video-pintado.tsx`): os recortes dos passos em sequência, cada um com o contorno na cor do
+  ingrediente — a paleta de 12 da BA-3, na ordem dos ingredientes da loja, sem o pão e os que não se veem, repetindo depois
+  do 12º —, tocar e pausar, a linha do tempo e o passo anterior e o próximo; com "reduzir movimento" no aparelho, nada
+  toca sozinho;
+- **"Pedidos abertos no KDS às HH:MM"** (`pedidos-no-kds.tsx`): a fila guardada daquele instante, cada lanche com o que
+  bate e o que falta pela ficha (com as retiradas e os adicionais do item), e os estados (carregando, erro com "Tentar de
+  novo", sem o Regem, a fila guardada só desde…, nenhum pedido aberto);
+- **"Certo, é o …"** (Enter): só quando exatamente um par (pedido, lanche) bate com o que o Farol viu (BA-1); o pão segue
+  a ficha do lanche que bateu (BA-7); grava a mesma conferência por passos de sempre (`POST /treino/lanches/:id/
+  conferencia`), cada passo lido como "certo"; com dois da mesma família abertos (BA-10) ou mais de um que bata, a
+  pessoa escolhe na lista; com nenhum, "Escolha o lanche" (na lista do KDS ou em "Qual lanche era?");
+- "Corrigir" leva ao cartão do passo, embaixo; "Próximo" (→) no lugar do "Pular"; Enter e → só valem com o foco fora de
+  um controle e sem outro diálogo por cima;
+- a regra (`regra-da-bancada.ts` e `passos-puros.ts`, sem React) é testada pela API (`api/testes/regra-da-bancada.test.ts`).
+
+**O que fica igual:** o lanche sem recortes, o lanche sem a fila do Regem para o horário, o já conferido e o que está
+para rever seguem a gaveta de antes; nada muda na loja (os recortes já sobem); nada se confirma sozinho (o treino
+automático é a B3, que nasce desligada).
+
+**As divergências do protótipo** (13):
+1. "Canal 4": a resposta da API não traz o número do canal, então não aparece;
+2. "Não conseguiu ler entre…": a API diz o desfecho da última tentativa e a última leitura que deu certo; a tela diz "A
+   última tentativa de ler a fila {motivo}. A última leitura que deu certo foi em…";
+3. a caixa "Papel · lugar do lanche": não há o contorno do papel nos dados; o próprio recorte faz esse papel;
+4. "Corrigir": em vez do seletor em cima do vídeo, leva ao cartão do passo que já existe embaixo (rola até ele e põe o
+   foco);
+5. sem a fila para o horário: não há o "Certo" de um toque pelo palpite (a BA-1 liga o toque a um pedido que bate);
+   mostra os 2 mais perto pela ficha e segue pelo caminho de sempre;
+6. BA-10, "o provável pela contagem das fatias": não feito — o detalhe do lanche não traz as quantidades da ficha de cada
+   candidato; a pessoa escolhe;
+7. o pedido escolhido não é guardado: o corpo da conferência não tem campo de pedido;
+8. "Os quadros saíram": sem recortes, cai na gaveta antiga; o recorte que não abre mostra um aviso no lugar;
+9. "Não era um lanche" continua em "Qual lanche era?" (sem botão no pé);
+10. o "Certo" só no lanche ainda não conferido: o já conferido, ou o que está para rever, segue pelo "Salvar de novo";
+11. abaixo de 1100 px de tela, a gaveta ocupa a largura toda (84% de 768 px não cabe as duas colunas);
+12. o lanche do combo é achado pelo nome da escolha, e "sem"/"+" casam com os ingredientes pelo nome — dedução, a
+    conferir com dado real;
+13. a ordem das cores é a dos ingredientes como a API devolve — conferir que é a ordem do cadastro.
+
+**Como foi conferido:**
+- a API: os tipos; os dois arquivos novos — a fila guardada e a rota (17 testes, com o Regem falso e o Postgres) e a regra
+  da bancada (35) —; e a suíte inteira no banco local (1.844 testes; os 26 que falharam e os 15 cancelados são do banco
+  local sem o pgvector, onde a coluna de embedding vira `real[]` só nesta cópia, e um tempo-limite do cliente do Regem
+  sob carga, que passa sozinho, 29 de 29 — o CI roda com o pgvector);
+- a mutação (uma troca por vez, o original de volta e conferido): 41 na fila guardada e na rota, todas mortas — a da vez
+  de outra volta sobreviveu à primeira passada e morreu com o teste novo ("a loja com a vez de outra volta fica de
+  fora") —, e 101 na regra da bancada, todas mortas;
+- o console: os tipos e o build; a tela num Chrome sem janela, o console buildado contra a API de teste com os dados
+  semeados (as fichas do contrato, dois lanches por passos e a fila do Regem com um pedido já saído, um que bate e dois
+  que não batem), em 9 larguras (320 a 1440 px) × claro e escuro: o "Certo, é o X-Burger" no que bate e o "Escolha o
+  lanche" desligado no que não bate, o pedido que já saiu fora da lista, nenhuma rolagem para o lado na página nem na
+  gaveta, nada passando da borda da gaveta, todo botão do rodapé na tela e recebendo o clique no centro, o "Corrigir"
+  levando ao cartão do passo, o Esc fechando; o Enter gravou a conferência (200, o X-Burger, o pão e os 4 passos
+  "certo") e o lanche ficou conferido; nenhum erro de JavaScript nem resposta 5xx.
+
+**O que falta:** a B2 (a cor e a meta do ingrediente, 1 migration), a B3 (o treino automático na loja, pacote novo,
+desligado até o dono ligar) e a B4; conferir com dado real da loja o combo, as escolhas e a ordem das cores
+(divergências 12 e 13).

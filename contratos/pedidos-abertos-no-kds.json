@@ -1,0 +1,150 @@
+{
+  "sobre": "Os pedidos abertos no KDS num instante, para a gaveta do lanche no console (B1 da bancada pintada, BA-8, aprovada pelo dono em 17/12/2026). A nuvem lê a fila da cozinha do Regem (GET /integracao/producao — o 'doRegem' de fila-da-cozinha.json) e guarda cada pedido com os itens e a hora em que entrou e saiu, por 30 dias (migration 065, api/src/cozinha-guardada.ts). Esta rota responde do que foi guardado, nunca do Regem na hora: o lanche de ontem precisa da fila de ontem. Quem consome: o console (web/componentes/treino/) e api/testes/cozinha-guardada.test.ts, que faz o Regem de teste responder o 'doRegem' de fila-da-cozinha.json, roda a rotina e exige a 'resposta' daqui campo a campo.",
+  "autenticacao": "a sessão do console (cookie). Vê quem confere o treino: diretoria, gerência e supervisão (podeAcompanhar). Só a loja da própria conta.",
+  "rota": "GET /v1/lojas/:id/cozinha/abertos",
+  "pergunta": {
+    "em": "opcional: o instante, COM o fuso (ex.: 2026-12-18T21:30:00-03:00 ou ...Z). Ausente = agora. Sem fuso é recusado: '21:30' de onde?"
+  },
+  "exemplo": {
+    "doRegem": "o 'doRegem' de fila-da-cozinha.json, lido pela rotina",
+    "em": "2026-10-15T19:40:00-03:00"
+  },
+  "resposta": {
+    "em": "2026-10-15T22:40:00.000Z",
+    "leitura": {
+      "ligada": true,
+      "guardandoDesde": "<instante: a primeira leitura que guardou pedidos>",
+      "lidaEm": "<instante: a última leitura que deu certo>",
+      "desfecho": "lida"
+    },
+    "pedidos": [
+      {
+        "id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "numero": 39,
+        "origem": "balcao",
+        "canal": null,
+        "consumo": "viagem",
+        "etapa": "pronto",
+        "alterado": false,
+        "entrouEm": "2026-10-15T22:18:00.000Z",
+        "saiuEm": null,
+        "canceladoEm": null,
+        "itens": [
+          {
+            "id": "1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e",
+            "produtoId": "7f8091a2-b3c4-4d5e-8f60-718293a4b5c6",
+            "fichaId": "8091a2b3-c4d5-4e6f-9071-8293a4b5c6d7",
+            "descricao": "X-Bacon",
+            "quantidade": 1,
+            "variacao": null,
+            "escolhas": [],
+            "escolhasEmTexto": null,
+            "observacao": null,
+            "removido": false
+          }
+        ]
+      },
+      {
+        "id": "2c3d4e5f-6071-4c8d-ae9f-1a2b3c4d5e6f",
+        "numero": 41,
+        "origem": "mesa",
+        "canal": null,
+        "consumo": "local",
+        "etapa": "preparo",
+        "alterado": false,
+        "entrouEm": "2026-10-15T22:30:00.000Z",
+        "saiuEm": null,
+        "canceladoEm": null,
+        "itens": [
+          {
+            "id": "3d4e5f60-7182-4d9e-bfa0-2b3c4d5e6f70",
+            "produtoId": "91a2b3c4-d5e6-4f70-8182-93a4b5c6d7e8",
+            "fichaId": "a2b3c4d5-e6f7-4081-9293-a4b5c6d7e8f9",
+            "descricao": "X-Burger · Duplo",
+            "quantidade": 2,
+            "variacao": "Duplo",
+            "escolhas": [
+              { "tipo": "adicionar", "nome": "Bacon", "vezes": 2 },
+              { "tipo": "remover", "nome": "Sem cebola", "vezes": 1 }
+            ],
+            "escolhasEmTexto": "+ 2x Bacon · sem Cebola",
+            "observacao": "bem passado",
+            "removido": false
+          }
+        ]
+      },
+      {
+        "id": "4e5f6071-8293-4eaf-80b1-3c4d5e6f7081",
+        "numero": 42,
+        "origem": "delivery",
+        "canal": "Cardápio",
+        "consumo": "viagem",
+        "etapa": "recebido",
+        "alterado": true,
+        "entrouEm": "2026-10-15T22:35:10.000Z",
+        "saiuEm": null,
+        "canceladoEm": null,
+        "itens": [
+          {
+            "id": "5f607182-93a4-4fb0-91c2-4d5e6f708192",
+            "produtoId": "f7081920-3a4b-4c5d-a7f8-091a2b3c4d5e",
+            "fichaId": "08192a3b-4c5d-4e6f-b809-1a2b3c4d5e6f",
+            "descricao": "X-Salada (+ Molho da casa)",
+            "quantidade": 1,
+            "variacao": null,
+            "escolhas": [{ "tipo": "adicionar", "nome": "Molho da casa", "vezes": 1 }],
+            "escolhasEmTexto": null,
+            "observacao": null,
+            "removido": false
+          },
+          {
+            "id": "60718293-a4b5-40c1-a2d3-5e6f708192a3",
+            "produtoId": null,
+            "fichaId": null,
+            "descricao": "Batata média",
+            "quantidade": 1,
+            "variacao": null,
+            "escolhas": [],
+            "escolhasEmTexto": null,
+            "observacao": null,
+            "removido": true
+          }
+        ]
+      }
+    ]
+  },
+  "casos": [
+    { "em": "2026-10-15T22:10:00.000Z", "numeros": [], "porque": "nenhum tinha entrado" },
+    { "em": "2026-10-15T19:32:00-03:00", "numeros": [39, 41], "porque": "o 42 entrou às 22:35:10Z, depois" },
+    { "em": "2026-10-15T22:30:00.000Z", "numeros": [39, 41], "porque": "o 41 entrou exatamente agora: já conta" },
+    { "em": "2026-10-15T23:18:00.000Z", "numeros": [41, 42], "porque": "o 39 completou 60 min exatos sem sair: já não conta" },
+    { "em": "2026-10-15T23:20:00.000Z", "numeros": [41, 42], "porque": "o 39 nunca saiu: deixou de contar 60 min depois de entrar (22:18 + 60 = 23:18)" },
+    { "em": "2026-10-15T23:40:00.000Z", "numeros": [], "porque": "o 41 (até 23:30) e o 42 (até 23:35:10) passaram dos 60 min sem sair" }
+  ],
+  "semLeitura": {
+    "quando": "a loja não está ligada ao Regem e nunca foi lida. Ligada e ainda sem a primeira leitura, vem 'ligada': true com o resto nulo",
+    "resposta": { "leitura": { "ligada": false, "guardandoDesde": null, "lidaEm": null, "desfecho": null }, "pedidos": [] }
+  },
+  "chaves": {
+    "daResposta": ["em", "leitura", "pedidos"],
+    "daLeitura": ["ligada", "guardandoDesde", "lidaEm", "desfecho"],
+    "doPedido": ["id", "numero", "origem", "canal", "consumo", "etapa", "alterado", "entrouEm", "saiuEm", "canceladoEm", "itens"],
+    "doItem": ["id", "produtoId", "fichaId", "descricao", "quantidade", "variacao", "escolhas", "escolhasEmTexto", "observacao", "removido"],
+    "daEscolha": ["tipo", "nome", "vezes"],
+    "desfechos": ["lida", "nada_mudou", "sem_regem", "sem_escopo", "falhou"]
+  },
+  "regras": [
+    "Aberto no instante 'em' = entrou até ele e ainda não tinha saído (entregue) nem sido cancelado. O 'pronto' do KDS não fecha: na loja ele quase nunca é marcado (0 de 90 na prova de 16/12), a saída é (86 de 90).",
+    "O pedido que nunca saiu deixa de contar 60 min depois de entrar (BA-5).",
+    "Em ordem de entrada. Só os que entraram nas 24 horas antes de 'em'.",
+    "A rotina lê o Regem de 30 em 30 s com a cozinha em movimento (pedido em produção que entrou há menos de 60 min, ou a fila mudou nos últimos 30 min) e de 5 em 5 min parada. Nada se perde no ritmo lento: o Regem devolve os concluídos das últimas 2 horas, com a hora de cada um.",
+    "Cada pedido fica guardado 30 dias, contados da entrada (BA-8). Ler de novo atualiza o mesmo pedido: a etapa, a saída, o cancelamento e os itens são os da leitura mais nova.",
+    "Não há dado de cliente: o Regem nem manda (fila-da-cozinha.json). Os itens guardados levam a escolha inteira (os ids da base de fichas); esta rota mostra só o que a tela usa."
+  ],
+  "recusas": [
+    { "quando": "sem sessão", "status": 401, "erro": "sem_sessao" },
+    { "quando": "o perfil não confere o treino", "status": 403, "erro": "sem_permissao" },
+    { "quando": "id que não é uuid, ou 'em' sem fuso ou que não é data", "status": 422, "erro": "validacao" },
+    { "quando": "a loja não é da conta", "status": 404, "erro": "nao_encontrado" }
+  ]
+}

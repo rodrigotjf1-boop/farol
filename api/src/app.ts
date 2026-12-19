@@ -36,6 +36,7 @@ import { rotasDeEventos } from './rotas/eventos.js';
 import { rotasDeFichas } from './rotas/fichas.js';
 import { rotasDeIngredientes } from './rotas/ingredientes.js';
 import { rotasDaBaseNaLoja } from './rotas/base-na-loja.js';
+import { rotasDaCozinhaGuardada } from './rotas/cozinha-guardada.js';
 import { rotasDaFilaDaCozinha } from './rotas/fila-da-cozinha.js';
 import { rotasDeLojas } from './rotas/lojas.js';
 import { rotasDeMarcar } from './rotas/marcar.js';
@@ -210,6 +211,7 @@ export function criarApp(
   rotasDoRegem(app, pool, regem);
   rotasDeFichas(app, pool, regem);
   rotasDaFilaDaCozinha(app, pool, regem);
+  rotasDaCozinhaGuardada(app, pool);
   rotasDeIngredientes(app, pool);
   rotasDaBaseNaLoja(app, pool);
   rotasDoTreino(app, pool);

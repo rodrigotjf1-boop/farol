@@ -11,6 +11,7 @@ import { pool } from './db.js';
 import { conferirEsquema } from './preflight.js';
 import { despacharAgentesCaidos, vigiaPodeAcusar } from './despacho.js';
 import { instalarGuarda, type Subida } from './guarda.js';
+import { apagarPedidosVencidos, voltaDaCozinha, type MemoriaDaCozinha } from './cozinha-guardada.js';
 import { voltaDaLeitura, type MemoriaDaRotina } from './leitura.js';
 import { migrarNaSubida } from './migracao.js';
 import { configDoRegem } from './regem.js';
@@ -156,6 +157,20 @@ const leitura = setInterval(() => {
 }, INTERVALO_DA_LEITURA_MS);
 leitura.unref();
 
+// ─────────────── a fila da cozinha guardada (BA-8) ───────────────
+// A nuvem guarda a fila do KDS de cada loja ligada (migration 065): de 30 em
+// 30 segundos com a cozinha em movimento, de 5 em 5 minutos parada. Este
+// relógio só olha, a cada 10 segundos, quais lojas chegaram na hora — cada
+// loja guarda a própria hora em `cozinha_leitura.proxima_em`, e a vez é pega
+// numa instrução só (`for update skip locked`), em qualquer réplica.
+const INTERVALO_DA_COZINHA_MS = 10_000;
+const memoriaDaCozinha: MemoriaDaCozinha = { avisouQueFaltaMigrar: false };
+const cozinha = setInterval(() => {
+  // `voltaDaCozinha` nunca rejeita: trata por dentro o que der errado.
+  void voltaDaCozinha(pool, regem, app.log, () => !porta.recusando, memoriaDaCozinha);
+}, INTERVALO_DA_COZINHA_MS);
+cozinha.unref();
+
 // ─────────────── os quadros do treinamento ───────────────
 // Decisão do dono (15/10/2026): o quadro de cada etapa sobe para conferir e
 // sai 30 dias depois da conferência. Uma vez por hora basta — a conta é por
@@ -164,6 +179,7 @@ leitura.unref();
 const INTERVALO_DOS_QUADROS_MS = 3600_000;
 let avisouQuadrosSemTabela = false;
 let avisouRecortesSemTabela = false;
+let avisouPedidosSemTabela = false;
 const quadros = setInterval(() => {
   if (porta.recusando) return;
   void apagarQuadrosVencidos(pool)
@@ -196,6 +212,22 @@ const quadros = setInterval(() => {
         return;
       }
       app.log.error(e, 'a limpeza dos recortes para marcar falhou');
+    });
+  // a fila da cozinha guardada (migration 065): o pedido sai 30 dias depois de entrar (BA-8)
+  void apagarPedidosVencidos(pool)
+    .then((n) => {
+      avisouPedidosSemTabela = false;
+      if (n > 0) app.log.info({ pedidos: n }, 'pedidos da fila da cozinha vencidos APAGADOS (30 dias depois da entrada)');
+    })
+    .catch((e) => {
+      if ((e as { code?: string }).code === '42P01') {
+        if (!avisouPedidosSemTabela) {
+          avisouPedidosSemTabela = true;
+          app.log.warn('a limpeza da fila da cozinha guardada está parada: falta a migration 065');
+        }
+        return;
+      }
+      app.log.error(e, 'a limpeza da fila da cozinha guardada falhou');
     });
 }, INTERVALO_DOS_QUADROS_MS);
 quadros.unref();
