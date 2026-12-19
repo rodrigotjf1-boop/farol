@@ -12,7 +12,7 @@
 # do cache. Trocar de versão = trocar aqui E no CI (`node-version`), que confere o `node -v` da imagem.
 
 # ---- build ----
-FROM node:24.24.0-alpine AS build
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 # O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
 # de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
@@ -25,7 +25,7 @@ COPY web/ ./
 RUN npm run build
 
 # ---- runtime ----
-FROM node:24.24.0-alpine
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
