@@ -67,3 +67,28 @@ mockups/regem/saida/
 
 # saida do montador do prototipo do computador da loja: so serve para publicar a pagina
 mockups/computador/saida/
+
+# --- O que nunca vai ao git (AG0, A34): chaves, certificados, credenciais e cópias de banco. ---
+# Arquivo de exemplo (.env.example) e chave PÚBLICA que o projeto guarda de propósito entram como exceção nomeada.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+id_rsa*
+id_ed25519*
+credentials.json
+client_secret*.json
+service-account*.json
+*.agekey
+*.dump
+*.sqlite
+*.db
+*.tfstate
+*.tfstate.*
+*.ovpn
