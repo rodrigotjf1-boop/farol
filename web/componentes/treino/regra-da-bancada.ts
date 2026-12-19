@@ -19,17 +19,34 @@
 //     o 11) são famílias diferentes com a mesma lista de ingredientes: com
 //     dois abertos e batendo, a pessoa escolhe;
 //   • o corpo da conferência do "Certo": todos os passos aceitos como o
-//     Farol leu (ou como a pessoa corrigiu), e o pão pela ficha (BA-7).
+//     Farol leu (ou como a pessoa corrigiu), e o pão pela ficha (BA-7);
+//   • o treino AUTOMÁTICO (B3, `treinoAutomatico`): o lanche que cabe num só
+//     pedido aberto, com 40% da ficha vista e nenhum passo em dúvida, vai
+//     sozinho, com o mesmo corpo do "Certo". Roda na NUVEM, quando o lanche
+//     chega da loja: a API tem uma cópia deste arquivo e do `passos-puros.ts`
+//     (`api/src/bancada/`, feita por `api/scripts/copiar-regra-da-bancada.mjs`;
+//     um teste reprova a cópia velha). Mudou aqui: rodar o script.
 //
 // A chave do ingrediente é a mesma da API (`chave-do-ingrediente.ts`).
 // =====================================================================
 
 // Só caminho relativo fora de `import type`: a regra é testada em Node pela API (`api/testes/regra-da-bancada.test.ts`).
-import type { EtapaDoLanche, ItemAbertoNoKds, LancheParaConferir, PedidoAbertoNoKds } from '@/lib/api';
+import type { ConferenciaPorEtapa, EtapaDoLanche, ItemAbertoNoKds, LancheParaConferir, PedidoAbertoNoKds } from '@/lib/api';
 
 import { chaveDoIngrediente } from '../fichas/chave-do-ingrediente';
 
-import { certezaDa, comecos, conferiveis, ehPao, type RespostaDoPasso, type RespostasPorPasso } from './passos-puros';
+import {
+  certezaDa,
+  comecos,
+  conferiveis,
+  corpoPorPasso,
+  ehPao,
+  fnv1a,
+  paoPelasPecas,
+  semRespostas,
+  type RespostaDoPasso,
+  type RespostasPorPasso,
+} from './passos-puros';
 
 const chave = chaveDoIngrediente;
 const ehPaoK = (k: string) => k.startsWith('pao');
@@ -466,4 +483,175 @@ export function respostasDoCerto(
   // o pão conta quando vai na conferência: com o começo das peças lido (é nele que o pão ensina)
   const paoVai = !!novo.pao.v && comecos(etapas).length > 0 ? (novo.pao.v === 'certo' ? paoLido : novo.pao.nome.trim() || null) : null;
   return { r: novo, pao: paoVai, passos: respondidos };
+}
+
+// ───────────────────────── o treino automático (B3) ─────────────────────────
+
+/**
+ * B3-3: o Farol precisa ter visto ao menos esta parte dos ingredientes (de cima) da ficha do lanche. O lanche "cheio",
+ * como o Numero 08, cabe em quase toda leitura: sem a parte mínima, ele engole a leitura errada de outro lanche (a prova
+ * de 16/12/2026).
+ */
+export const PARTE_DA_FICHA = 0.4;
+/** B3-3: o passo com a nota do juiz abaixo desta está em dúvida — a mesma da API (`NOTA_DE_DUVIDA`) e da prova de 16/12. */
+export const NOTA_SEM_DUVIDA = 0.55;
+/** B3-5: 1 em cada 20 dos que passam na regra fica para a pessoa, com o pedido marcado (o sorteio pelo lanche). */
+export const AUDITORIA_UM_EM = 20;
+
+/**
+ * Por que o lanche ficou para a pessoa (o porquê que a lista mostra): `sem_video` = não é lido por passos com os
+ * recortes; `nenhum_cabe` = o que o Farol viu não cabe em nenhum lanche aberto; `mais_de_um` = cabe em mais de um par
+ * (pedido, lanche — BA-10); `item_sem_ficha` = um pedido aberto tem um item que o Farol não sabe qual lanche é (o combo
+ * sem o sanduíche achado: pode ser ele); `sem_leitura` = um passo ficou sem leitura; `duvida` = o juiz teve dúvida num
+ * passo; `pouco_visto` = menos de 40% da ficha visto.
+ */
+export type MotivoParaVoce = 'sem_video' | 'nenhum_cabe' | 'mais_de_um' | 'item_sem_ficha' | 'sem_leitura' | 'duvida' | 'pouco_visto';
+
+/** B3: um combo da base e os produtos que ele leva, pelos nomes da base (o "Dois Mr 02" leva o "Numero 02"). */
+export type ComboDaBase = { id: string; nome: string; leva: string[] };
+/** B3: um produto da base pelo id e pelo nome (o que não passa pela cozinha: a lata de refrigerante). */
+export type ProdutoDaBase = { id: string; nome: string };
+
+/** O item da fila do treino automático: o item que deu origem (o índice no pedido do KDS) e o nome dele. */
+type ItemDoTreino = ItemAbertoNoKds & { origem: number; doCombo: string | null };
+
+/**
+ * B3: os lanches de cada item aberto, para o treino automático (a prova com a noite real de 16/12/2026). O item que a regra
+ * liga a um produto pelo id ou pelo nome fica como está. O combo vira um item por sanduíche: pela composição do combo na
+ * base (o "Dois Mr 02" leva o "Numero 02") e pelas opções escolhidas ("Numero 07 - Bacon" = o "Numero 07"; cada
+ * sanduíche do combo é um lanche). O produto que a base diz que não passa pela cozinha (a lata) não é lanche nenhum. O
+ * item que não se liga a produto nenhum fica `incerto`: pode ser qualquer lanche, e segura o "sozinho" (o "qualquer um"
+ * da prova). O item tirado do pedido não entra.
+ */
+export function filaDoTreino(
+  v: Vocabulario,
+  pedidos: PedidoAbertoNoKds[],
+  combos: ComboDaBase[],
+  foraDaCozinha: ProdutoDaBase[] = [],
+): { pedidos: Array<Omit<PedidoAbertoNoKds, 'itens'> & { itens: ItemDoTreino[] }>; incertos: Array<{ id: string; numero: number | null }> } {
+  const porId = new Map(combos.map((c) => [c.id, c]));
+  const porNome = new Map(combos.map((c) => [chave(c.nome), c]));
+  const foraId = new Set(foraDaCozinha.map((p) => p.id));
+  const foraNome = new Set(foraDaCozinha.map((p) => chave(p.nome)));
+  // "Numero 07 - Bacon": o nome antes do " - " é o do produto (o resto, o apelido da opção)
+  const produtoDoNome = (nome: string) => v.produtoPorChave.get(chave(nome)) ?? v.produtoPorChave.get(chave(nome.split(/\s+-\s+/)[0]!)) ?? null;
+  const incertos = new Map<string, number | null>();
+  const fila = pedidos.map((pedido) => ({
+    ...pedido,
+    itens: pedido.itens.flatMap((it, origem): ItemDoTreino[] => {
+      if (it.removido) return [];
+      const achado = produtoDoItem(v, it);
+      if (achado && achado.pelaEscolha === null) return [{ ...it, origem, doCombo: null }];
+      const combo = (it.produtoId ? porId.get(it.produtoId) : undefined) ?? porNome.get(chave(it.descricao));
+      const pelaComposicao = (combo?.leva ?? []).map((n) => v.produtoPorChave.get(chave(n)) ?? null);
+      const pelasOpcoes = it.escolhas.map((e) => (e.tipo === 'adicionar' ? produtoDoNome(e.nome) : null));
+      const sanduiches = [...new Set([...pelaComposicao, ...pelasOpcoes].filter((n): n is string => !!n))];
+      if (!sanduiches.length) {
+        const naCozinha = !((it.produtoId && foraId.has(it.produtoId)) || foraNome.has(chave(it.descricao)));
+        if (naCozinha) incertos.set(pedido.id, pedido.numero);
+        return [];
+      }
+      // as outras escolhas (o adicional do combo) valem para cada sanduíche dele
+      const resto = it.escolhas.filter((e, j) => !pelasOpcoes[j]);
+      return sanduiches.map((s) => ({ ...it, produtoId: null, descricao: s, escolhas: resto, origem, doCombo: it.descricao }));
+    }),
+  }));
+  return { pedidos: fila, incertos: [...incertos].map(([id, numero]) => ({ id, numero })) };
+}
+
+/** O lanche que a regra achou, como fica guardado: o pedido, o item, o lanche e a parte da ficha vista (0 a 1). */
+export type AlvoDoTreino = { pedidoId: string; numero: number | null; item: number; produto: string; doItem: string | null; parte: number };
+
+export type DecisaoDoTreino =
+  | { decisao: 'sem_ingrediente' }
+  | {
+      decisao: 'para_voce';
+      motivo: MotivoParaVoce;
+      pares: number;
+      /** Os números dos pedidos que batem ("dois pedidos batem: 53 e 54"), na ordem da fila; sem repetir. */
+      numeros: Array<number | null>;
+      /** O passo da dúvida ou sem leitura, contado de 1 como a gaveta ("Passo 3 de 7"). */
+      passo: number | null;
+      alvo: AlvoDoTreino | null;
+    }
+  | { decisao: 'sozinho' | 'auditoria'; pares: 1; alvo: AlvoDoTreino; conferencia: ConferenciaPorEtapa };
+
+export type LancheDoTreino = DoLanche &
+  Pick<LancheParaConferir, 'id' | 'etapas' | 'pecas' | 'porPassos'> & {
+    /** Os combos da base (o que cada um leva): sem eles, o combo sem o sanduíche nas opções fica incerto. */
+    combos?: ComboDaBase[];
+    /** Os produtos da base que não passam pela cozinha: sem eles, a lata aberta no KDS fica incerta. */
+    foraDaCozinha?: ProdutoDaBase[];
+  };
+
+/** O passo que segura o treino automático: o "?" da tela (também o sem leitura), ou o ingrediente e o pão com nota abaixo de 0,55. */
+// (sem a nota, o passo já está em dúvida pela tela: `certezaDa` dá "sem")
+const segura = (p: PassoLido) => p.duvida || ((p.tipo === 'ingrediente' || p.tipo === 'pao') && p.etapa.nota! < NOTA_SEM_DUVIDA);
+
+/**
+ * B3: o que o Farol faz sozinho com um lanche, pelos pedidos abertos no KDS no instante dele (a fila que vale — quem
+ * chama confere). O item CABE quando tudo o que o Farol viu está na ficha dele (sem o que o cliente tirou, com o que
+ * pediu a mais); um par por pedido e lanche, como no "Certo" — o combo, um par por sanduíche (`filaDoTreino`). Vai
+ * sozinho só com um par só, nenhum item aberto que não se sabe qual lanche é, nenhum passo em dúvida ou sem leitura e
+ * 40% da ficha visto; 1 em 20 desses fica para a pessoa (`auditoria`). O lanche só com o pão (nenhum passo além do
+ * começo) é `sem_ingrediente`. O corpo é o do "Certo" da B1, sem resposta de ninguém.
+ */
+export function treinoAutomatico(d: LancheDoTreino, pedidos: PedidoAbertoNoKds[]): DecisaoDoTreino {
+  const paraVoce = (motivo: MotivoParaVoce, pares = 0, alvo: AlvoDoTreino | null = null, numeros: Array<number | null> = [], passo: number | null = null) =>
+    ({ decisao: 'para_voce', motivo, pares, numeros, passo, alvo }) as const;
+  if (!d.porPassos) return paraVoce('sem_video');
+  const conf = conferiveis(d.etapas);
+  // só o começo (o pão): nada além dele para ver — o "sem ingrediente" da prova de 16/12, não o "sem vídeo"
+  if (!conf.length) return { decisao: 'sem_ingrediente' };
+  if (!conf.some((i) => !!d.etapas[i]!.quadroId)) return paraVoce('sem_video');
+  const v = vocabularioDo(d);
+  const passos = passosLidos(d.etapas, semRespostas(), v);
+  const vistos = vistosDosPassos(passos, v);
+  if (!vistos.length) return { decisao: 'sem_ingrediente' };
+  const fila = filaDoTreino(v, pedidos, d.combos ?? [], d.foraDaCozinha ?? []);
+  type Par = { pedido: (typeof fila.pedidos)[number]; x: ItemAvaliado };
+  const pares = new Map<string, Par>();
+  for (const pedido of fila.pedidos) {
+    pedido.itens.forEach((it, j) => {
+      const x = avaliarItem(v, it, j, vistos);
+      // a ficha sem nada que se veja sobra tudo o que foi visto
+      if (!x.c || x.c.sobra.length) return;
+      const k = `${pedido.id}|${chave(x.lanche!)}`;
+      if (!pares.has(k)) pares.set(k, { pedido, x });
+    });
+  }
+  const numeros = [...new Map([...pares.values()].map(({ pedido }) => [pedido.id, pedido.numero])).values()];
+  if (pares.size > 1) return paraVoce('mais_de_um', pares.size, null, numeros);
+  const um = [...pares.values()][0] as Par | undefined;
+  const alvoDe = ({ pedido, x }: Par): AlvoDoTreino => {
+    const certo = alvoDoItem(v, pedido as PedidoAbertoNoKds, x)!;
+    const it = x.item as ItemDoTreino;
+    return {
+      pedidoId: pedido.id,
+      numero: pedido.numero,
+      // o item do pedido no KDS (o combo inteiro), não o sanduíche que saiu dele
+      item: it.origem,
+      produto: certo.produto,
+      doItem: it.doCombo ?? certo.doItem,
+      parte: Math.round(((x.esperado.size - x.c!.falta.length) / x.esperado.size) * 100) / 100,
+    };
+  };
+  if (fila.incertos.length) {
+    // pode ser o item que não se sabe qual lanche é: os números deles junto
+    const todos = [...new Map([...(um ? [[um.pedido.id, um.pedido.numero] as const] : []), ...fila.incertos.map((p) => [p.id, p.numero] as const)]).values()];
+    return paraVoce('item_sem_ficha', pares.size, um ? alvoDe(um) : null, todos);
+  }
+  if (!um) return paraVoce('nenhum_cabe');
+  const { pedido, x } = um;
+  const certo = alvoDoItem(v, pedido as PedidoAbertoNoKds, x)!;
+  const alvo = alvoDe(um);
+  // a conta sem arredondar (o alvo guarda com duas casas): 0,395 não passa nos 40%
+  const parte = (x.esperado.size - x.c!.falta.length) / x.esperado.size;
+  const k = passos.findIndex(segura);
+  if (k >= 0) return paraVoce(passos[k]!.tipo === 'sem-leitura' ? 'sem_leitura' : 'duvida', 1, alvo, numeros, k + 1);
+  if (parte < PARTE_DA_FICHA) return paraVoce('pouco_visto', 1, alvo, numeros);
+  const paoLido = paoPelasPecas(d.pecas, d.ingredientes.filter(ehPao));
+  const { r } = respostasDoCerto(d.etapas, semRespostas(), passos, certo, v, paoLido);
+  const conferencia = corpoPorPasso(d.etapas, r, paoLido, certo.produto, {}, {});
+  return { decisao: fnv1a(d.id) % AUDITORIA_UM_EM === 0 ? 'auditoria' : 'sozinho', pares: 1, alvo, conferencia };
 }

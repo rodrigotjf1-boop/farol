@@ -29,10 +29,11 @@ import pytest
 
 from farol_agent import imagens
 from farol_agent.modelos import Janela
-from farol_agent.nuvem import ErroDaNuvem
+from farol_agent.nuvem import ClienteNuvem, ErroDaNuvem
 from farol_agent.passos_na_nuvem import (
-    ENCERRADAS, ENVIADO, ConferenciaEmFundo, LancheLido, Noite, amostra, corpo_do_lanche, duvidas, metades_do_lanche,
-    noite_do_lanche, pao_pelas_pecas, por_noite,
+    ENCERRADAS, ENVIADO, MAX_POR_NOITE, ConferenciaEmFundo, LancheLido, Noite, amostra, corpo_do_lanche, duvidas,
+    metades_do_lanche,
+    noite_do_lanche, pao_pelas_pecas, por_noite, por_noite_da_nuvem,
 )
 
 CONTRATO = json.loads((Path(__file__).resolve().parents[2] / "contratos" / "lanche-de-treino.json").read_text(encoding="utf-8"))
@@ -421,3 +422,124 @@ def test_o_lanche_sem_etapa_nao_sobe_e_fica_marcado(tmp_path: Path):
     torto = lanche(tmp_path, t, 1, [passo(t, 9, "passo", nome="Bacon", nota=0.7)])
     assert c.volta().subiram == 0 and nuvem.corpos == []
     assert json.loads((torto / ENVIADO).read_text(encoding="utf-8"))["destino"] == "recusado"
+
+
+# ───────────────────────────── o treino automático (B3) ─────────────────────────────
+
+ENVIO = json.loads((Path(__file__).resolve().parents[2] / "contratos" / "envio-do-treino.json").read_text(encoding="utf-8"))
+
+
+class NuvemQueResponde(NuvemDeMentira):
+    """A nuvem do B3: responde quantos lanches mandar (o corpo do contrato), e conta as perguntas."""
+
+    def __init__(self, resposta: dict | ErroDaNuvem) -> None:
+        super().__init__()
+        self.resposta = resposta
+        self.perguntas = 0
+
+    def envio_do_treino(self) -> dict:
+        self.perguntas += 1
+        if isinstance(self.resposta, ErroDaNuvem):
+            raise self.resposta
+        return self.resposta
+
+
+def montar_com(tmp_path: Path, nuvem: NuvemDeMentira, *, por_noite: int, pergunta_s: float = 0.0):
+    caminho = tmp_path / "config.json"
+    caminho.write_text(json.dumps(CONFIG), encoding="utf-8")
+    base = tmp_path / "base-da-loja"
+    base.mkdir()
+    (base / "base.json").write_text(json.dumps({"impressao": "i", "itens": []}), encoding="utf-8")
+    relogio = Relogio(datetime(2026, 10, 22, 4, 0))
+    return relogio, ConferenciaEmFundo(nuvem, caminho, [4], por_noite=por_noite, relogio=relogio, pergunta_s=pergunta_s)
+
+
+def tres(tmp_path: Path) -> list[Path]:
+    return [simples(tmp_path, datetime(2026, 10, 21, 20, 0) + timedelta(minutes=10 * i), i + 1) for i in range(3)]
+
+
+def test_o_contrato_do_envio():
+    assert ENVIO["rota"] == "GET /v1/agentes/treino/envio"
+    assert set(ENVIO["ligado"]["corpo"]) == set(ENVIO["chaves"]) == set(ENVIO["desligado"]["corpo"])
+    # ligado, o teto da nuvem é o mesmo teto do agente
+    assert por_noite_da_nuvem(ENVIO["ligado"]["corpo"]) == MAX_POR_NOITE == ENVIO["ligado"]["corpo"]["porNoite"]
+    assert por_noite_da_nuvem(ENVIO["desligado"]["corpo"]) is None
+
+
+@pytest.mark.parametrize(
+    "resposta, esperado",
+    [({"porNoite": 50}, 50), ({"porNoite": 999}, MAX_POR_NOITE), ({"porNoite": -3}, 0), ({"porNoite": None}, None),
+     ({"porNoite": True}, None), ({"porNoite": "200"}, None), ({}, None), ([], None), (None, None)],
+)
+def test_a_resposta_torta_e_a_conta_da_loja(resposta, esperado):
+    assert por_noite_da_nuvem(resposta) == esperado
+
+
+def test_ligado_a_nuvem_pede_a_noite_inteira_mesmo_com_a_loja_em_pausa(tmp_path: Path):
+    nuvem = NuvemQueResponde(ENVIO["ligado"]["corpo"])
+    _, c = montar_com(tmp_path, nuvem, por_noite=0)
+    tres(tmp_path)
+    v = c.volta()
+    assert v is not None and v.subiram == 3 and len(nuvem.corpos) == 3 and nuvem.perguntas == 1
+
+
+def test_desligado_vale_a_conta_da_loja(tmp_path: Path):
+    nuvem = NuvemQueResponde(ENVIO["desligado"]["corpo"])
+    _, c = montar_com(tmp_path, nuvem, por_noite=2)
+    tres(tmp_path)
+    assert c.volta().subiram == 2 and nuvem.perguntas == 1
+    # e a pausa da loja continua valendo com a nuvem desligada
+    nuvem2 = NuvemQueResponde(ENVIO["desligado"]["corpo"])
+    outra = tmp_path / "outra"
+    outra.mkdir()
+    _, c2 = montar_com(outra, nuvem2, por_noite=0)
+    assert c2.volta() is None and nuvem2.corpos == [] and nuvem2.perguntas == 1
+
+
+@pytest.mark.parametrize("falha", [ErroDaNuvem("nuvem respondeu 404", status=404), ErroDaNuvem("rede: tempo esgotado")])
+def test_a_pergunta_que_falha_fica_com_a_conta_da_loja_e_diz_uma_vez(tmp_path: Path, caplog, falha):
+    nuvem = NuvemQueResponde(falha)
+    _, c = montar_com(tmp_path, nuvem, por_noite=2)
+    tres(tmp_path)
+    with caplog.at_level(logging.INFO, logger="farol_agent.passos_na_nuvem"):
+        assert c.volta().subiram == 2
+        assert c.volta().subiram == 0
+    assert nuvem.perguntas == 2 and len(nuvem.corpos) == 2
+    assert sum("não disse quantos" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_a_nuvem_de_antes_do_b3_e_a_conta_da_loja(tmp_path: Path):
+    # o dublê sem `envio_do_treino` (o cliente que não pergunta): a conta da loja, como sempre
+    nuvem = NuvemDeMentira()
+    _, c = montar_com(tmp_path, nuvem, por_noite=2)
+    tres(tmp_path)
+    assert c.volta().subiram == 2
+
+
+def test_pergunta_tambem_com_a_loja_aberta_e_no_maximo_a_cada_pergunta_s(tmp_path: Path):
+    nuvem = NuvemQueResponde(ENVIO["desligado"]["corpo"])
+    relogio, c = montar_com(tmp_path, nuvem, por_noite=2, pergunta_s=3600.0)
+    relogio.quando = datetime(2026, 10, 22, 2, 0)  # aberta: nada sobe, mas a pergunta sai (o pacote avisa a nuvem)
+    assert c.volta() is None and nuvem.perguntas == 1
+    assert c.volta() is None and nuvem.perguntas == 1
+
+
+def test_desligar_volta_a_conta_da_loja_na_pergunta_seguinte(tmp_path: Path):
+    nuvem = NuvemQueResponde(ENVIO["ligado"]["corpo"])
+    _, c = montar_com(tmp_path, nuvem, por_noite=1)
+    assert c.quantos() == MAX_POR_NOITE
+    nuvem.resposta = ENVIO["desligado"]["corpo"]
+    assert c.quantos() == 1 and nuvem.perguntas == 2
+
+
+def test_o_cliente_pergunta_pela_rota_do_contrato(monkeypatch):
+    pedidos: list[tuple[str, str]] = []
+
+    def buscar(self, metodo, caminho, corpo=None, **_):
+        pedidos.append((metodo, caminho))
+        return json.dumps(ENVIO["ligado"]["corpo"]).encode()
+
+    monkeypatch.setattr(ClienteNuvem, "_buscar", buscar)
+    assert ClienteNuvem("https://nuvem.exemplo", "tok").envio_do_treino() == ENVIO["ligado"]["corpo"]
+    metodo, rota = ENVIO["rota"].split(" ")
+    assert pedidos == [(metodo, rota)]

@@ -214,7 +214,8 @@
       "quadros": 5
     },
     "deNovo": "mandar o mesmo lanche outra vez: 200, novo false — troca a leitura e os quadros, enquanto ninguém conferiu",
-    "depoisDeConferido": "mandar o lanche já conferido: 200, conferido true, quadros 0 — nada muda"
+    "depoisDeConferido": "mandar o lanche já conferido: 200, conferido true, quadros 0 — nada muda",
+    "peloFarol": "B3 (migration 067), com o treino automático LIGADO na loja: o corpo leva também peloFarol — sozinho (o Farol confirmou: conferido true), auditoria, para_voce, sem_ingrediente, sem_fila ou fora_da_amostra (sem a fila da noite, além da amostra de 20 por canal: o lanche entra pulado e SEM os quadros, quadros 0). Mandar de novo o lanche que o Farol tirou (fora_da_amostra, ou que esperou a pessoa mais de 7 dias): 200, quadros 0 — nada muda. Desligado, a chave não vem. A loja não precisa ler nada disto."
   },
   "recusas": [
     {

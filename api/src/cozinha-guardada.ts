@@ -461,12 +461,15 @@ function itemAberto(bruto: unknown): ItemAberto | null {
 
 /**
  * Os pedidos abertos no KDS de uma loja num instante: entraram até ele e ainda não tinham saído nem sido cancelados.
- * O que nunca saiu deixa de contar 60 min depois de entrar (BA-5). Na ordem de entrada.
+ * O que nunca saiu deixa de contar 60 min depois de entrar (BA-5). Na ordem de entrada. `entrouAte` (o treino
+ * automático, B3) aceita também o que entrou um pouco DEPOIS do instante: a cozinha às vezes começa o lanche antes de o
+ * pedido aparecer no KDS — ficar de fora dava o "sozinho" ao outro pedido (a prova com a noite real de 16/12).
  */
 export async function pedidosAbertos(
   pool: pg.Pool,
   lojaId: string,
   em: Date,
+  entrouAte: Date = em,
 ): Promise<{ pedidos: PedidoAberto[]; leitura: LeituraDaCozinha }> {
   const [abertos, leitura] = await Promise.all([
     pool.query<{
@@ -485,11 +488,11 @@ export async function pedidosAbertos(
       `select regem_pedido_id as id, numero, origem, canal, consumo, etapa, alterado, entrou_em, saiu_em, cancelado_em, itens
          from pedido_da_cozinha
         where loja_id = $1
-          and entrou_em <= $2::timestamptz
+          and entrou_em <= $4::timestamptz
           and entrou_em > $2::timestamptz - make_interval(days => 1)
           and coalesce(saiu_em, cancelado_em, entrou_em + make_interval(mins => $3)) > $2::timestamptz
         order by entrou_em, regem_pedido_id`,
-      [lojaId, em.toISOString(), COZINHA.semSaidaMin],
+      [lojaId, em.toISOString(), COZINHA.semSaidaMin, (entrouAte > em ? entrouAte : em).toISOString()],
     ),
     pool.query<{ ligada: boolean; guardando_desde: Date | null; lida_em: Date | null; desfecho: LeituraDaCozinha['desfecho'] }>(
       `select exists (select 1 from regem_loja r where r.loja_id = $1 and r.acesso_tirado_em is null) as ligada,

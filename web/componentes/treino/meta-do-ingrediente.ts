@@ -22,7 +22,7 @@ import type { EtapaDoLanche, ReguaDaMeta } from '@/lib/api';
 
 import { chaveDoIngrediente } from '../fichas/chave-do-ingrediente';
 
-import { certezaDa, conferiveis } from './passos-puros';
+import { certezaDa, conferiveis, fnv1a } from './passos-puros';
 
 /** A régua quando a API ainda não a manda: a mesma de `api/src/cor-e-meta.ts`. */
 export const REGUA_PADRAO: ReguaDaMeta = { janela: 50, acerto: 45, confereUmEm: 20, metaPadrao: 100 };
@@ -75,18 +75,8 @@ export function exemplosDaMeta(i: Pick<AndamentoDoIngrediente, 'exemplos' | 'met
 
 // ───────────────────────── na conferência ─────────────────────────
 
-/** FNV-1a de 32 bits: o mesmo texto dá sempre o mesmo número, em qualquer navegador. */
-function hash(texto: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < texto.length; i++) {
-    h ^= texto.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h >>> 0;
-}
-
-/** O passo que, mesmo na meta, continua sendo cobrado: 1 em cada `umEm`, pelo lanche e pelo passo. */
-export const sorteadoParaConferir = (lancheId: string, passo: number, umEm: number): boolean => umEm > 0 && hash(`${lancheId}:${passo}`) % umEm === 0;
+/** O passo que, mesmo na meta, continua sendo cobrado: 1 em cada `umEm`, pelo lanche e pelo passo (FNV-1a). */
+export const sorteadoParaConferir = (lancheId: string, passo: number, umEm: number): boolean => umEm > 0 && fnv1a(`${lancheId}:${passo}`) % umEm === 0;
 
 /**
  * Os passos que a conferência não cobra: lidos como um ingrediente na meta, com certeza alta e um nome só, fora do

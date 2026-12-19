@@ -11531,3 +11531,151 @@ conferência continua gravando todos os passos (o que não é cobrado só não c
 
 **O que falta:** a B3 (o treino automático na loja, pacote novo, desligado até o dono ligar) e a B4; conferir com dado
 real que a cor automática separa bem os ingredientes de cada lanche da loja.
+
+## 19/12/2026 · B3: o treino automático — o plano (a regra na nuvem; migration 067)
+
+**O pedido:** a fase B3 da bancada pintada (protótipo aprovado em 17/12, BA-5, BA-6, BA-9 e BA-10): o Farol confirma
+sozinho o lanche que bate com um só pedido aberto no KDS, desde a primeira noite, e só o resto vai para a pessoa; o
+resumo da noite no console. Nasce desligado; o dono liga.
+
+**O que achei antes de começar** (o protótipo dizia "o computador da loja lê a fila e aplica a regra; pacote novo"):
+- o agente da loja não lê a fila da cozinha nem usa as fichas; desde a B1 a fila fica guardada na NUVEM
+  (`pedido_da_cozinha`), as fichas também (`fichas_da_loja`), e a regra do "Certo" existe pronta e testada no console
+  (`regra-da-bancada.ts`);
+- o exemplo do ingrediente nasce na nuvem, das fotos que a loja manda de cada lanche (`treino_quadro` → `base_frame`):
+  confirmando na loja ou na nuvem, a loja manda as mesmas fotos.
+
+**As decisões (a recomendada, pela regra do dono de seguir a recomendada sem pausa):**
+- **B3-1 · a regra roda na nuvem**, quando o lanche chega da loja: a fila do instante do lanche, as fichas e a mesma regra
+  do console (uma cópia na API, conferida por teste, como a chave do ingrediente). Rodar na loja pediria levar a regra
+  para o Python e a fila para o agente: duas regras para manter iguais, e o mesmo envio de fotos;
+- **B3-2 · o pacote novo da loja fica pequeno**: o agente pergunta à nuvem quantos lanches mandar por noite — ligado,
+  todos (até 200 por canal); desligado, a pausa de hoje. O cartão só deixa ligar depois que a loja perguntou uma vez;
+- **B3-3 · a regra** (BA-5 e BA-10): um só par (pedido, lanche) bate na fila do instante do lanche; o Farol viu ao
+  menos 40% dos ingredientes da ficha desse lanche; nenhum passo com dúvida; ao menos um ingrediente visto; e a fila
+  vale para o horário (a nuvem guardava antes do lanche e leu de novo depois que ele fechou). Dois da mesma família
+  abertos são dois pares: nunca sozinho;
+- **B3-4 · o que grava** é a mesma conferência do "Certo" da B1 (os passos como o Farol leu, o pão pela ficha do lanche
+  que bateu), pelo mesmo caminho da conferência da pessoa — uma função só —, marcada "pelo Farol" e sem pessoa; quem
+  quiser confere de novo (troca os exemplos);
+- **B3-5 · 1 em 20** dos que passam na regra fica para a pessoa, com o pedido marcado (o sorteio pelo lanche);
+- **B3-6 · o confirmado sozinho ensina, mas não mede**: vira exemplo do juiz, mas não conta no acerto do palpite, na
+  meta da B2 ("reconhece N dos últimos 50"), nas sugestões para as fichas nem nos conferidos que descem para a loja
+  medir regras — senão o Farol empurraria a própria nota para cima;
+- **B3-7 · sem a fila da noite**, nada sozinho: para a pessoa vai a amostra de sempre (20 por canal, na ordem da loja,
+  as dúvidas primeiro), e o resto sai como "pulado", sem as fotos;
+- **B3-8 · o que espera a pessoa por mais de 7 dias sai** (pulado, sem as fotos): ligado, chegam ~180 lanches por noite,
+  e a nuvem não pode guardar as fotos de todos sem fim;
+- **B3-9 · quem liga e desliga é a diretoria** (o presidente — "quem liga é o dono"); o resumo da noite (lidos,
+  confirmados sozinhos, para você, sem ingrediente visto, sem conferir) e "Ver os confirmados sozinhos" ficam no cartão
+  do treino automático, como no protótipo.
+
+## 19/12/2026 · B3: o treino automático — a entrega (API + console + agente; migration 067; nasce desligado)
+
+**O que muda na API** (migration 067, `api/src/treino-automatico.ts`, a regra em `api/src/bancada/`):
+- **`treino_automatico`** (uma linha por loja: ligado, quem mudou e quando, quando a loja perguntou quantos lanches
+  mandar) e, em `treino_lanche`, **`pelo_farol`** (sozinho, revisto, auditoria, para_voce, sem_ingrediente, sem_fila,
+  fora_da_amostra) e **`pelo_farol_detalhe`** (o instante, o porquê, os números dos pedidos, o passo, o lanche que a
+  regra achou e a fila daquela hora);
+- **o lanche que chega da loja** passa pela regra quando o treino está ligado: a fila do começo do lanche com o pedido
+  que entrou até 60 s depois (a cozinha às vezes começa antes de o pedido aparecer), as fichas e a cópia da regra do
+  console (o `node api/scripts/copiar-regra-da-bancada.mjs` copia, e o teste da cópia reprova a
+  velha). O confirmado sozinho grava a conferência pelo MESMO caminho da pessoa (`conferencia-do-lanche.ts`), sem
+  pessoa; a que não passar na leitura da conferência fica para a pessoa com o porquê;
+- **a fila do treino abre os combos** (pela composição na base e pelas opções escolhidas: "Numero 07 - Bacon" é o
+  Numero 07), um par por sanduíche; o produto que a base diz que não passa pela cozinha (a lata) não conta; o item que
+  não se liga a produto nenhum segura o "sozinho" (`item_sem_ficha`);
+- **o lanche só com o começo** (o pão, nenhum passo além dele) é `sem_ingrediente`, não "sem vídeo";
+- **sem a fila valendo**, a amostra de 20 por gravação fica para a pessoa (`sem_fila`) e o resto sai pulado e sem as
+  fotos (`fora_da_amostra`); o que espera a pessoa há mais de 7 dias sai do mesmo jeito (`saiuEm`, a cada hora). O que
+  o Farol tirou não volta com o reenvio, não aparece na lista e não segura a gravação ("N para conferir" e "Apagar as
+  imagens"); o que a PESSOA pulou continua como sempre;
+- **as contas**: o confirmado sozinho fica fora de "conferidos", do acerto e dos que eram lanche (B3-6); quem confere de
+  novo faz dele um `revisto`, que volta a contar; as contas trazem `sozinhos` e `revistos`, e cada gravação os
+  `sozinhos` e os `tirados`;
+- **`GET` e `PUT /v1/lojas/:id/treino/automatico`**: o cartão (ligado, quem mudou, se a loja já perguntou, se quem olha
+  pode ligar, o resumo da última noite e os números da regra); só a diretoria liga e desliga (403), não liga antes de a
+  loja perguntar (409 `loja_sem_pacote`), o corpo só `{ ligado }` (400) e só grava o que muda;
+- **`GET /v1/agentes/treino/envio`**: a loja pergunta quantos lanches mandar (ligado: 200 por canal; desligado: nulo) e
+  a pergunta fica anotada.
+
+**O que muda na loja** (o agente, `passos_na_nuvem.py`, `contratos/envio-do-treino.json`): a cada 10 min a loja
+pergunta à nuvem; ligado, manda todos os lanches da noite (até 200 por canal), mesmo com a variável da pausa em 0 —
+quem liga é a diretoria; desligado, ou sem resposta (a nuvem de antes da B3, a rede), a conta da loja, como hoje.
+
+**O que muda no console** (Lojas › Treinamento › Lanches):
+- **o cartão "Treino automático"** em cima da lista, nos estados do protótipo: desligado (com "Ligar", a pergunta de
+  confirmação dentro do cartão e "Cancelar"), sem o pacote novo (o "Ligar" apagado com o motivo), ligado esperando a
+  primeira noite ("Ligado em … por …"), o resumo da noite (lidos, confirmados sozinhos, para você, sem ingrediente
+  visto, a barra com a legenda escrita, os que ainda esperam), o aviso da fila que não chegou (para a noite toda ou
+  para parte dela), "Ver os confirmados sozinhos", "Desligar", o carregando e o erro com "Tentar de novo";
+- **cada lanche em "Para conferir" diz o porquê** ("dois pedidos batem: 53 e 54", "dois lanches do pedido 19 batem",
+  "nenhum pedido bate", "o pedido 50 tem um item que o Farol não sabe qual lanche é", "teve dúvida no passo 3", "o passo
+  2 ficou sem leitura", "viu 33% da ficha (precisa de 40%)", "sem o vídeo dos passos: confira pela ficha", "nenhum
+  ingrediente visto: era um lanche?", "conferir o Farol: 1 em 20"), com "o Farol leu: X-Burger do Combo da casa
+  (pedido 71)" quando achou o lanche;
+- **o filtro "Confirmados sozinhos"** (com o revisto, que diz "o Farol tinha confirmado sozinho"); "Conferidos" soma os
+  da pessoa e os do Farol; o placar de cada gravação conta só os da pessoa (o Farol não mede a si mesmo).
+
+**O que fica igual:** desligado (de fábrica), nada muda — nem na loja, nem na lista; a pessoa confere do mesmo jeito.
+
+**A prova com a noite real de 16/12** (180 lanches lidos e a fila do Regem guardada; ERR-177): a primeira versão
+confirmava 12 sozinhos, 4 deles errados (o combo sem o sanduíche achado ficava de fora da fila, e o pedido que entrou
+logo depois do começo do lanche também), e dava "sem vídeo" a 27 que eram só o pão. Com os combos, o item que não se
+sabe qual é, a janela de 60 s e o "só o começo", pelo caminho da rota com o corpo que a loja manda: 7 sozinhos e 1 para
+conferir o Farol — nenhum errado —, 59 com mais de um par, 41 sem ingrediente, 38 em que nenhum pedido bate, 21 com o
+item que o Farol não sabe qual lanche é, 10 com pouco visto e 3 com dúvida. Hoje a parte sozinha é pequena (8 de 180);
+ela cresce com os ingredientes na meta da B2 e com os combos bem cadastrados.
+
+**As divergências do protótipo** (12):
+1. o passo sem leitura segura o "sozinho" como a dúvida (o protótipo falava só da dúvida);
+2. a nota baixa do pão também segura (o pão é lido pelo juiz como os ingredientes);
+3. o `sem_ingrediente` fica em "Para conferir" ("nenhum ingrediente visto: era um lanche?"), não sai sozinho;
+4. o sorteio do 1 em 20 é pela gravação e pelo lanche (o mesmo lanche sorteia sempre igual, também no reenvio);
+5. o `revisto` (o confirmado sozinho que alguém conferiu de novo) volta a contar no acerto e no placar;
+6. a fila vale pela guarda de antes do lanche e pela leitura de depois dele; um buraco de leitura no meio da noite não
+   é visto (a nuvem lê de 30 em 30 s — fica registrado como limite);
+7. o que a pessoa pulou continua na lista e volta com o reenvio, como sempre; só o que o Farol tirou não volta;
+8. o que o Farol tirou não segura a gravação: ela fica "conferida" e as imagens se apagam sem esperar por ele;
+9. ligado, a nuvem vence a variável da pausa na loja (com ela em 0, a loja manda a noite toda);
+10. o texto do cartão desligado diz "o envio do material para conferir segue como está hoje" (o protótipo tinha a data
+    da pausa da loja-piloto) e, para quem não é da diretoria, "Só a diretoria liga o treino automático.";
+11. o "pouco visto" nunca diz que viu a parte que pede: a parte guardada tem duas casas, e 39,5% sai "viu 39%";
+12. a gaveta do lanche de "conferir o Farol" ainda não abre com o pedido marcado quando o lanche é de um combo: a
+    gaveta da B1 não abre os combos — fica para a B1.1 (a rota do lanche manda os combos e a gaveta usa a fila do
+    treino).
+
+**Como foi conferido:**
+- a regra: 59 testes sem banco (os combos pela composição e pelas opções — só a opção escolhida vira sanduíche, e a que
+  virou não vale como adicional do outro —, a lata, o item desconhecido, a ordem das decisões, o par por pedido e lanche,
+  os 40% sem arredondar — 17 de 43 fica para a pessoa —, o sorteio) e a prova da noite real acima;
+- a API: os tipos; os testes do treino automático com o Postgres (ligar e desligar com cada recusa, a pergunta da loja,
+  o lanche que chega ligado e desligado, a fila que não vale — a loja desligada do Regem, guardada um segundo depois do
+  começo, lida antes do minuto de entrada —, a amostra e o que sai sem as fotos, o "sem ingrediente" na noite sem a fila,
+  o reenvio do tirado e o do pulado, o que espera demais — e o que chegou desligado, que nunca sai —, o revisto, as contas
+  e a gravação que não espera o tirado) e 3 sem banco (a fila que vale nas bordas, os combos da base, o lanche como a
+  regra lê); os chips da linha (13, sem banco; ERR-179: o "mais de um" sem a contagem de pares dizia "dois pedidos batem:
+  19"); e a suíte inteira no banco local (1.934 testes; os 25 que falharam e os 15 cancelados são os 8 arquivos de eventos,
+  critérios e alertas, que pedem o pgvector — "tipo vector não existe" —, que o banco local não tem e o CI tem);
+- a defesa da rota (a conferência que a regra montou e a leitura da conferência recusa: fica para a pessoa, com o
+  porquê) só se alcança hoje com um produto de nome com mais de 160 letras — o corpo do "Certo" já troca o "certo" pelo
+  nome lido onde a leitura não disse um nome só; o teste a percorre assim;
+- a mutação (uma troca por vez, o original de volta e conferido): na 1ª rodada, 116 trocas na regra, nos chips, na API,
+  na cópia da regra e nas rotas — 98 morreram; cada uma das 18 que sobreviveram ganhou um teste (a fila que vale nas
+  bordas, a loja desligada do Regem, o lanche curto, os combos da base, o lanche como a regra lê, a opção "tirar" com nome
+  de lanche, a escolha que virou sanduíche, a parte sem arredondar, o "sem ingrediente" sem a fila, a conferência montada
+  que não passa, o que chegou desligado, o reenvio do pulado e o resumo da noite só com o que saiu sem conferir), e a do
+  chip "mais de um" mostrou o ERR-179, corrigido; na 2ª rodada, essas 18 e as outras 3 trocas do chip "mais de um"
+  (as do chip refeitas para o código novo): 21 de 21 morreram;
+- o agente: a suíte inteira (a pergunta, a resposta torta, a nuvem de antes da B3, ligado com a pausa em 0, desligar);
+- o console: os tipos e o build; a tela num Chrome sem janela, o console buildado contra a API de teste com uma noite
+  semeada com um lanche de cada caso, em 16 larguras (320 a 1920 px) × claro e escuro: o cartão da gerência (sem
+  "Ligar") e da diretoria sem o pacote (o "Ligar" apagado com o motivo), a pergunta, "Cancelar", ligar, o "Ligado em", o
+  resumo da noite com cada número, o aviso da fila de parte da noite, o porquê de cada linha, "Conferidos 2" e
+  "Confirmados sozinhos 2", "Ver os confirmados sozinhos", a gravação com "12 para conferir" de 15 (o tirado não
+  conta), o erro do cartão com a lista ainda lá e "Tentar de novo", e desligar; nenhuma rolagem para o lado, nenhum
+  texto cortado, o contraste do texto em cada estado depois da animação, nenhum id repetido e os botões do cartão
+  livres do topo e do rodapé fixos no celular.
+
+**O que falta:** ligar na loja-piloto (o dono, pelo cartão, depois do pacote novo do agente); a B1.1 (a gaveta com os
+combos) e a B4.

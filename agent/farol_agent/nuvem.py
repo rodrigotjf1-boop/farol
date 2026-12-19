@@ -174,6 +174,11 @@ class ClienteNuvem:
         """Manda um lanche lido numa gravação de treino, com os quadros reduzidos das etapas (A21, T3)."""
         return self._pedir("POST", "/v1/agentes/treino/lanches", corpo)
 
+    def envio_do_treino(self) -> dict[str, Any]:
+        """Quantos lanches mandar por noite (B3, `contratos/envio-do-treino.json`): `{ligado, porNoite}` — nulo = a conta
+        da loja. A pergunta avisa a nuvem de que o pacote sabe o treino automático."""
+        return self._pedir("GET", "/v1/agentes/treino/envio")
+
     def recortes_para_marcar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         """Manda os recortes da noite que a loja escolheu para marcar, até 25 por envio (A24 F3, migration 055)."""
         return self._pedir("POST", "/v1/agentes/treino/recortes", corpo)

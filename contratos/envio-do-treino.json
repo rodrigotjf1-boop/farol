@@ -1,0 +1,22 @@
+{
+  "_": "Quantos lanches a loja manda por noite para a conferência (B3 da bancada pintada, B3-2, migration 067): a cada volta da conferência em fundo, o computador da loja pergunta à nuvem. Com o treino automático LIGADO na loja, a nuvem pede todos os lanches da noite, até o teto por canal — a regra roda na nuvem, quando o lanche chega, e confirma sozinho o que bate com um pedido só. DESLIGADO, porNoite vem nulo: a loja segue com a conta dela (FAROL_CONFERENCIA_POR_NOITE, 20 por canal; 0 = a pausa). A pergunta fica anotada na nuvem: o cartão do console só deixa ligar depois que a loja perguntou uma vez (o pacote novo chegou). A loja sai do token, nunca do pedido.",
+  "rota": "GET /v1/agentes/treino/envio",
+  "chaves": ["ligado", "porNoite"],
+  "ligado": {
+    "status": 200,
+    "corpo": { "ligado": true, "porNoite": 200 }
+  },
+  "desligado": {
+    "status": 200,
+    "corpo": { "ligado": false, "porNoite": null }
+  },
+  "noAgente": "porNoite com número: manda até esse tanto por canal, na ordem de sempre (as dúvidas primeiro), ainda que a variável da loja diga 0 (ligado, a pausa da loja não vale: quem liga é a diretoria). porNoite nulo: a conta da loja (a variável, ou 20). A pergunta que falha (rede, 5xx, 401, 403, 429, a rota que não existe ainda — 404): a conta da loja, e de novo na volta seguinte.",
+  "recusas": [
+    {
+      "status": 401,
+      "erro": "credencial_invalida",
+      "quando": "sem token, ou token que não existe",
+      "noAgente": "a conta da loja"
+    }
+  ]
+}
