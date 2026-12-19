@@ -38,30 +38,25 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
 import { autenticarAgente, ErroDeAuth } from '../auth.js';
+import { gravarConferencia, shaDosQuadros } from '../conferencia-do-lanche.js';
 import { ACERTO_NA_JANELA, CONFERE_UM_EM, coresDosIngredientes, ITENS_DA_LOJA, JANELA, juntarItens, META_PADRAO, metaQueVale, naMeta, type ItemDoBanco } from '../cor-e-meta.js';
 import { lerBase, type Base } from '../fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase } from '../ingredientes.js';
 import { conferenciaQueConta, outrosNomesDaLoja } from '../outros-nomes.js';
-import { familiasDoEstudo, marcaDaSugestao, motivoParaRever, ondeCadaIngredienteEntra } from '../para-rever.js';
-import { podeAcompanhar, podeConfigurar } from '../rbac.js';
+import { familiasDoEstudo, motivoParaRever, ondeCadaIngredienteEntra } from '../para-rever.js';
+import { ehDiretoria, podeAcompanhar, podeConfigurar } from '../rbac.js';
 import { estudarFichas } from '../estudo-das-fichas.js';
 import {
-  acertouOPalpite,
   aprendizado,
   aprendizadoRecente,
   contaComoEvidencia,
   curvaDoPalpite,
   DIAS_DOS_QUADROS,
-  exemplosDaConferencia,
-  exemplosDeNada,
-  exemplosForaDasFichas,
   fotosDoLanche,
-  lerConferencia,
   lerLancheDeTreino,
   META,
   motivoDoLanche,
   MOTIVOS,
-  NOME_DO_NADA,
   palpiteQueVale,
   palpitesDoLanche,
   semLeitura,
@@ -70,6 +65,8 @@ import {
   type EtapaLida,
   type MetadeLida,
 } from '../treino.js';
+import { decidirPeloFarol, detalheDaMarca, marcaDoLanche, resumoDaNoite, TIRADO_PELO_FAROL, TREINO_AUTOMATICO, type PeloFarol } from '../treino-automatico.js';
+import { AUDITORIA_UM_EM, NOTA_SEM_DUVIDA, PARTE_DA_FICHA } from '../bancada/regra-da-bancada.js';
 import { aindaEDaLoja, GRAVACAO, lerAndamento, lerNovaGravacao, SQL_DO_QUE_A_LOJA_APAGA } from '../treino-gravacao.js';
 import { chaveDeHoje, DECISOES, sugestoesDoTreino, type DecisaoDaSugestao, type Sugestao } from '../treino-sugestoes.js';
 import { sessaoDe, type Sessao } from './sessao.js';
@@ -111,17 +108,16 @@ type LinhaDoLanche = {
   acertou: boolean | null;
   conferido_em: Date | null;
   conferido_por_nome: string | null;
+  /** B3 (migration 067): o que o treino automático decidiu e o porquê. Nulo = desligado. */
+  pelo_farol: PeloFarol | null;
+  pelo_farol_detalhe: Record<string, unknown> | null;
   quadros: Array<{ id: string; n: number; sha256: string | null }> | null;
 };
 
 const CAMPOS_DO_LANCHE = `
   l.id, l.gravacao_id, l.aberto_em, l.fechou_em, l.leitura, l.situacao, l.resposta, l.produto, l.palpite, l.acertou,
-  l.conferido_em, u.nome as conferido_por_nome,
+  l.conferido_em, u.nome as conferido_por_nome, l.pelo_farol, l.pelo_farol_detalhe,
   (select jsonb_agg(jsonb_build_object('id', q.id, 'n', q.n, 'sha256', q.sha256) order by q.n) from treino_quadro q where q.lanche_id = l.id) as quadros`;
-
-/** A imagem de cada quadro (n → sha256): as etapas com a MESMA imagem são uma foto só na conferência nova. */
-const shaDosQuadros = (quadros: Array<{ n: number; sha256: string | null }> | null): Map<number, string | null> =>
-  new Map((quadros ?? []).map((q) => [q.n, q.sha256]));
 
 export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
   async function quem(req: FastifyRequest, resposta: FastifyReply): Promise<Sessao | null> {
@@ -165,7 +161,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
     const [conferidos, respostas, outros] = await Promise.all([
       pool.query<{ produto: string | null; leitura: { etapas: EtapaLida[] }; resposta: Conferencia }>(
         `select produto, leitura, resposta from treino_lanche
-          where loja_id = $1 and situacao = 'conferido' and resposta is not null
+          where loja_id = $1 and situacao = 'conferido' and resposta is not null and pelo_farol is distinct from 'sozinho'
           order by conferido_em desc
           limit $2`,
         [lojaId, CONFERIDOS_DAS_SUGESTOES],
@@ -239,6 +235,9 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
       acertou: l.acertou,
       conferidoEm: l.conferido_em,
       conferidoPor: l.conferido_por_nome,
+      /** B3: o que o treino automático decidiu (`sozinho`, `revisto`, `auditoria`, `para_voce`…) e o porquê. Nulo = desligado. */
+      peloFarol: l.pelo_farol,
+      peloFarolDetalhe: l.pelo_farol_detalhe,
       miniaturas: { tampo: miniatura('tampo'), base: miniatura('base') },
       etapas: etapas.length,
       /** O lanche lido por passos (A23.3): a conferência é um cartão por passo, e não por foto. */
@@ -273,6 +272,17 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
       if (canal.rowCount === 0) return invalido(resposta, 'gravacao.pontoId: este canal não é desta loja');
     }
 
+    // B3: o treino automático (ligado na loja) decide pela fila e pelas fichas, ANTES da transação, pelo pool (V136)
+    const peloFarol = await decidirPeloFarol(pool, agente.lojaId, {
+      gravacao: lido.gravacao.chave,
+      chave: lido.lanche.chave,
+      abertoEm: lido.lanche.abertoEm,
+      fechouEm: lido.lanche.fechouEm,
+      etapas: lido.lanche.etapas,
+      pecas: lido.lanche.pecas,
+      quadros: lido.quadros.length,
+    });
+
     const cliente = await pool.connect();
     try {
       await cliente.query('begin');
@@ -285,7 +295,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
                 inicio = least(treino_gravacao.inicio, excluded.inicio),
                 fim = greatest(treino_gravacao.fim, excluded.fim),
                 lida_em = now()
-         returning id, situacao`,
+         returning id, situacao, ponto_id`,
         [agente.lojaId, g.pontoId, g.chave, g.inicio, g.fim, g.origem],
       );
       const gravacaoId = gravacao.rows[0].id as string;
@@ -297,13 +307,21 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
       }
       // a linha do lanche fica travada: dois envios do mesmo lanche passam um depois do outro
       const antes = await cliente.query(
-        'select id, situacao from treino_lanche where gravacao_id = $1 and chave = $2 for update',
+        `select id, situacao, pelo_farol, ${TIRADO_PELO_FAROL('')} as tirado from treino_lanche where gravacao_id = $1 and chave = $2 for update`,
         [gravacaoId, lido.lanche.chave],
       );
       if (antes.rows[0]?.situacao === 'conferido') {
         await cliente.query('commit');
         return { lancheId: antes.rows[0].id as string, gravacaoId, novo: false, conferido: true, quadros: 0 };
       }
+      // B3-7 e B3-8: o lanche que o treino automático deixou de fora (sem a fila, além da amostra; ou esperou demais) não
+      // volta com o reenvio — nem as fotos
+      if (antes.rows[0]?.tirado === true) {
+        await cliente.query('commit');
+        return { lancheId: antes.rows[0].id as string, gravacaoId, novo: false, conferido: false, quadros: 0, peloFarol: antes.rows[0].pelo_farol as string };
+      }
+      // o treino automático decide o lanche novo e o que ainda espera a pessoa; o que ela pulou fica como ela deixou
+      const decidido = peloFarol && (!antes.rows[0] || antes.rows[0].situacao === 'conferir') ? peloFarol : null;
       // a posição das metades (05/11/2026) vai junto da leitura: a loja guarda o arquivo dos passos só por alguns dias
       const leitura = {
         etapas: lido.lanche.etapas,
@@ -327,15 +345,44 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
           )
         ).rows[0].id as string;
       }
-      for (const [n, q] of lido.quadros.entries()) {
+      // sem a fila, a amostra da noite (a gravação está travada pela transação)
+      const marca = decidido ? await marcaDoLanche(cliente, gravacaoId, lancheId, decidido) : null;
+      // B3-7: fora da amostra, as fotos nem entram
+      const fotos = marca === 'fora_da_amostra' ? [] : lido.quadros;
+      const sha = fotos.map((q) => createHash('sha256').update(q.bytes).digest('hex'));
+      for (const [n, q] of fotos.entries()) {
         await cliente.query(
           `insert into treino_quadro (lanche_id, n, imagem, largura, altura, sha256) values ($1, $2, $3, $4, $5, $6)`,
-          [lancheId, n, q.bytes, q.largura, q.altura, createHash('sha256').update(q.bytes).digest('hex')],
+          [lancheId, n, q.bytes, q.largura, q.altura, sha[n]],
+        );
+      }
+      let final: PeloFarol | null = marca;
+      let problema: string | null = null;
+      let conferido = false;
+      if (decidido && marca === 'sozinho' && decidido.regra.decisao === 'sozinho') {
+        // B3-4: o Farol confere pelo MESMO caminho da pessoa — sem pessoa (`conferido_por` nulo)
+        const l = { id: lancheId, loja_id: agente.lojaId, leitura, ponto_id: gravacao.rows[0].ponto_id as string | null, quadros: sha.map((s, n) => ({ n, sha256: s })) };
+        const gravada = await gravarConferencia(cliente, l, decidido.fichas, decidido.regra.conferencia, null);
+        if ('problema' in gravada) {
+          // a conferência que a regra montou não passou na leitura da conferência: fica para a pessoa, com o porquê
+          final = 'para_voce';
+          problema = gravada.problema;
+          req.log.warn({ loja: agente.lojaId, lanche: lancheId, problema }, 'treino automático: a conferência montada não passou');
+        } else conferido = true;
+      }
+      if (decidido) {
+        await cliente.query(
+          `update treino_lanche set pelo_farol = $2, pelo_farol_detalhe = $3,
+                  situacao = case when $2::text = 'fora_da_amostra' then 'pulado' else situacao end
+            where id = $1`,
+          [lancheId, final, JSON.stringify(detalheDaMarca(decidido, problema))],
         );
       }
       await cliente.query('commit');
-      req.log.info({ loja: agente.lojaId, gravacao: gravacaoId, lanche: lancheId, quadros: lido.quadros.length }, 'lanche de treino RECEBIDO');
-      return resposta.status(antes.rows[0] ? 200 : 201).send({ lancheId, gravacaoId, novo: !antes.rows[0], conferido: false, quadros: lido.quadros.length });
+      req.log.info({ loja: agente.lojaId, gravacao: gravacaoId, lanche: lancheId, quadros: fotos.length, peloFarol: final }, 'lanche de treino RECEBIDO');
+      return resposta
+        .status(antes.rows[0] ? 200 : 201)
+        .send({ lancheId, gravacaoId, novo: !antes.rows[0], conferido, quadros: fotos.length, ...(final ? { peloFarol: final } : {}) });
     } catch (e) {
       await cliente.query('rollback').catch(() => {});
       throw e;
@@ -361,8 +408,10 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
                 count(l.*)::int as lanches,
                 (count(l.*) filter (where l.situacao = 'conferido'))::int as conferidos,
                 (count(l.*) filter (where l.situacao = 'pulado'))::int as pulados,
-                (count(l.*) filter (where l.situacao = 'conferido' and l.produto is not null))::int as eram_lanche,
-                (count(l.*) filter (where l.situacao = 'conferido' and l.acertou))::int as acertou
+                (count(l.*) filter (where ${TIRADO_PELO_FAROL('l.')}))::int as tirados,
+                (count(l.*) filter (where l.situacao = 'conferido' and l.pelo_farol = 'sozinho'))::int as sozinhos,
+                (count(l.*) filter (where l.situacao = 'conferido' and l.produto is not null and l.pelo_farol is distinct from 'sozinho'))::int as eram_lanche,
+                (count(l.*) filter (where l.situacao = 'conferido' and l.acertou and l.pelo_farol is distinct from 'sozinho'))::int as acertou
            from treino_gravacao g
            left join ponto p on p.id = g.ponto_id
            left join treino_lanche l on l.gravacao_id = g.id
@@ -377,7 +426,8 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
            from treino_lanche l
            left join usuario u on u.id = l.conferido_por
           where l.loja_id = $1
-            and (l.situacao <> 'conferido'
+            -- B3-7 e B3-8: o que o treino automático tirou (sem a fila, além da amostra; ou esperou demais) não é lista
+            and ((l.situacao <> 'conferido' and not ${TIRADO_PELO_FAROL('l.')})
                  or l.id in (select id from treino_lanche where loja_id = $1 and situacao = 'conferido' order by conferido_em desc limit $2))
           order by l.aberto_em desc nulls last`,
         [id, CONFERIDOS_NA_LISTA],
@@ -386,15 +436,17 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
       // do placar): o lanche certo se conta ENTRE OS QUE ERAM LANCHE — o conferido sem produto ("não era um lanche" ou
       // "não dá para saber") fica à parte, fora da conta e da meta; `conferidos` segue com todos (o número de antes)
       pool.query(
-        `select (count(*) filter (where situacao = 'conferido'))::int as conferidos,
-                (count(*) filter (where situacao = 'conferido' and produto is not null))::int as eram_lanche,
-                (count(*) filter (where situacao = 'conferido' and acertou))::int as acertou
+        `select (count(*) filter (where situacao = 'conferido' and pelo_farol is distinct from 'sozinho'))::int as conferidos,
+                (count(*) filter (where situacao = 'conferido' and produto is not null and pelo_farol is distinct from 'sozinho'))::int as eram_lanche,
+                (count(*) filter (where situacao = 'conferido' and acertou and pelo_farol is distinct from 'sozinho'))::int as acertou,
+                (count(*) filter (where situacao = 'conferido' and pelo_farol = 'sozinho'))::int as sozinhos,
+                (count(*) filter (where situacao = 'conferido' and pelo_farol = 'revisto'))::int as revistos
            from treino_lanche where loja_id = $1`,
         [id],
       ),
       pool.query<{ id: string; situacao: string; leitura: { etapas: EtapaLida[] }; resposta: Conferencia; produto: string | null }>(
         // do mais novo para o mais antigo: o "reconhece N dos últimos 50" (B2) conta da frente
-        `select id, situacao, leitura, resposta, produto from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null
+        `select id, situacao, leitura, resposta, produto from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null and pelo_farol is distinct from 'sozinho'
           order by conferido_em desc nulls last, id`,
         [id],
       ),
@@ -473,6 +525,10 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         conferidos: g.conferidos,
         eramLanche: g.eram_lanche,
         pulados: g.pulados,
+        /** B3: confirmados sozinhos pelo Farol — entram em `conferidos` (o andamento), fora de `eramLanche` e `acertou` (B3-6). */
+        sozinhos: g.sozinhos,
+        /** B3-7 e B3-8: dos pulados, os que o treino automático tirou sem conferir — a gravação não espera por eles. */
+        tirados: g.tirados,
         acertou: g.acertou,
       })),
       lanches: naTela,
@@ -482,6 +538,10 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         conferidos: contas.rows[0].conferidos as number,
         eramLanche: contas.rows[0].eram_lanche as number,
         acertou: contas.rows[0].acertou as number,
+        /** B3-6: os confirmados sozinhos ficam FORA das três contas acima (o Farol não mede a si mesmo); aqui, quantos são. */
+        sozinhos: contas.rows[0].sozinhos as number,
+        /** Dos `conferidos`, os que o Farol tinha confirmado sozinho e alguém conferiu de novo (contam no placar). */
+        revistos: contas.rows[0].revistos as number,
       },
       // o outro nome conta como o ingrediente das fichas a que foi juntado (migration 053)
       aprendizado: aprendizado(ensinados),
@@ -532,7 +592,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
     let naMetaAgora: string[] = [];
     if (comOsExemplos.length) {
       const conf = await pool.query<{ leitura: { etapas: EtapaLida[] } | null; resposta: Conferencia }>(
-        `select leitura, resposta from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null
+        `select leitura, resposta from treino_lanche where loja_id = $1 and situacao = 'conferido' and resposta is not null and pelo_farol is distinct from 'sozinho'
           order by conferido_em desc nulls last, id`,
         [l.loja_id],
       );
@@ -648,84 +708,16 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         return naoAchei(resposta, 'lanche não encontrado');
       }
       const loja = (await daLoja(cliente, s.tenantId, l.loja_id))!;
-      const etapas = l.leitura?.etapas ?? [];
-      // a conferência nova responde por foto: o agrupamento é o da API (o mesmo que a gaveta recebeu)
-      const conferencia = lerConferencia(req.body, etapas, loja.base, fotosDoLanche(etapas, shaDosQuadros(l.quadros)));
-      if ('problema' in conferencia) {
+      // o mesmo caminho do treino automático (B3-4): `conferencia-do-lanche.ts`
+      const gravada = await gravarConferencia(cliente, l, loja, req.body, s.usuarioId);
+      if ('problema' in gravada) {
         await cliente.query('rollback');
-        return invalido(resposta, conferencia.problema);
-      }
-      const estudo = estudarFichas(loja.base, loja.invisiveis);
-      // sem nada visto da ficha, não há palpite: o lanche conta como não acertado (decisão do dono, 15/10/2026)
-      const palpite = palpiteQueVale(palpitesDoLanche(etapas, loja.base, loja.invisiveis, estudo))?.produto ?? null;
-      // o produto escolhido, ou outro da mesma família: a bancada não separa o "Trio 16" do "Número 16"
-      const acertou = acertouOPalpite(estudo, conferencia.produto, palpite);
-      // a fila para rever (`para-rever.ts`): "Não era um lanche" com a sugestão de um lanche na tela é decisão tomada —
-      // a resposta guarda qual sugestão era, e o lanche não entra (nem volta) para a fila
-      const sugestaoVista = marcaDaSugestao(etapas, conferencia, ondeCadaIngredienteEntra(loja.base), familiasDoEstudo(estudo, loja.base));
-      await cliente.query(
-        `update treino_lanche
-            set situacao = 'conferido', resposta = $2, produto = $3, palpite = $4, acertou = $5, conferido_por = $6, conferido_em = now()
-          where id = $1`,
-        [id, JSON.stringify(sugestaoVista ? { ...conferencia, sugestaoVista } : conferencia), conferencia.produto, palpite, acertou, s.usuarioId],
-      );
-      // os exemplos: conferir de novo troca os deste lanche. O outro nome ensina o ingrediente das fichas a que foi
-      // juntado (migration 053); a conferência guardada fica como a pessoa escreveu
-      await cliente.query(`delete from base_frame where lanche_id = $1 and origem = 'bancada'`, [id]);
-      let exemplos = 0;
-      const queConta = conferenciaQueConta(conferencia, await outrosNomesDaLoja(cliente, l.loja_id));
-      const nasFichas = ingredientesDaBase(loja.base).map((i) => i.nome);
-      // o nome escrito à mão que não está nas fichas guarda o exemplo à parte, com tipo 'fora' (migration 053): ele só
-      // desce para a loja quando o nome vale (vira outro nome de um ingrediente das fichas, ou a ficha chega com ele)
-      const paraGuardar = [
-        ...exemplosDaConferencia(etapas, queConta, nasFichas).map((ex) => ({ ...ex, tipo: 'item' as const })),
-        ...exemplosForaDasFichas(etapas, queConta, nasFichas).map((ex) => ({ ...ex, tipo: 'fora' as const })),
-      ];
-      for (const ex of paraGuardar) {
-        const item = await cliente.query(
-          `insert into base_conhecimento (loja_id, tipo, nome) values ($1, $3, $2)
-           on conflict (loja_id, tipo, lower(btrim(nome))) do update set atualizado_em = now()
-           returning id`,
-          [l.loja_id, ex.nome, ex.tipo],
-        );
-        // a mesma imagem (outro quadro com os mesmos bytes) para o mesmo ingrediente, do mesmo lanche: uma vez só
-        const novo = await cliente.query(
-          `insert into base_frame (base_id, origem, imagem, tipo, largura, altura, sha256, lanche_id, etapa, ponto_id, criado_por)
-           select $1, 'bancada', q.imagem, q.tipo, q.largura, q.altura, q.sha256, $2, $3, $4, $5
-             from treino_quadro q
-            where q.lanche_id = $2 and q.n = $6
-              and not exists (select 1 from base_frame b where b.base_id = $1 and b.lanche_id = $2 and b.sha256 = q.sha256)`,
-          [item.rows[0].id, id, ex.etapa, l.ponto_id, s.usuarioId, ex.quadro],
-        );
-        exemplos += novo.rowCount ?? 0;
-      }
-      // o "não era ingrediente" do lanche lido por passos vira exemplo do que NÃO é ingrediente (migration 054): o
-      // juiz da loja aprende a separar o inox, o alumínio, a tampa da caixa e a mão
-      let nada = 0;
-      const deNada = exemplosDeNada(etapas, conferencia);
-      if (deNada.length) {
-        const item = await cliente.query(
-          `insert into base_conhecimento (loja_id, tipo, nome) values ($1, 'nada', $2)
-           on conflict (loja_id, tipo, lower(btrim(nome))) do update set atualizado_em = now()
-           returning id`,
-          [l.loja_id, NOME_DO_NADA],
-        );
-        for (const ex of deNada) {
-          const novo = await cliente.query(
-            `insert into base_frame (base_id, origem, imagem, tipo, largura, altura, sha256, lanche_id, etapa, ponto_id, criado_por)
-             select $1, 'bancada', q.imagem, q.tipo, q.largura, q.altura, q.sha256, $2, $3, $4, $5
-               from treino_quadro q
-              where q.lanche_id = $2 and q.n = $6
-                and not exists (select 1 from base_frame b where b.base_id = $1 and b.lanche_id = $2 and b.sha256 = q.sha256)`,
-            [item.rows[0].id, id, ex.etapa, l.ponto_id, s.usuarioId, ex.quadro],
-          );
-          nada += novo.rowCount ?? 0;
-        }
+        return invalido(resposta, gravada.problema);
       }
       await cliente.query('commit');
-      req.log.info({ lanche: id, produto: conferencia.produto, acertou, exemplos, nada, sugestaoVista: sugestaoVista?.lanche ?? null, por: s.usuarioId }, 'lanche de treino CONFERIDO');
+      req.log.info({ lanche: id, produto: gravada.produto, acertou: gravada.acertou, exemplos: gravada.exemplos, nada: gravada.nada, sugestaoVista: gravada.sugestaoVista?.lanche ?? null, por: s.usuarioId }, 'lanche de treino CONFERIDO');
       // `sugestaoVista`: o lanche que a sugestão dizia quando a resposta foi "Não era um lanche" (a tela diz "não volta")
-      return { conferido: true, produto: conferencia.produto, palpite, acertou, exemplos, nada, sugestaoVista: sugestaoVista?.lanche ?? null };
+      return { conferido: true, produto: gravada.produto, palpite: gravada.palpite, acertou: gravada.acertou, exemplos: gravada.exemplos, nada: gravada.nada, sugestaoVista: gravada.sugestaoVista?.lanche ?? null };
     } catch (e) {
       await cliente.query('rollback').catch(() => {});
       throw e;
@@ -873,8 +865,12 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         await cliente.query('rollback');
         return { apagada: true, quadros: 0 };
       }
-      // do protótipo: apaga-se a gravação já conferida — pronta, sem lanche esperando conferência
-      const faltam = await cliente.query(`select count(*)::int as n from treino_lanche where gravacao_id = $1 and situacao <> 'conferido'`, [id]);
+      // do protótipo: apaga-se a gravação já conferida — pronta, sem lanche esperando conferência. O que o treino
+      // automático tirou (B3-7, B3-8) já saiu sem as fotos e não volta: não segura a gravação
+      const faltam = await cliente.query(
+        `select count(*)::int as n from treino_lanche where gravacao_id = $1 and situacao <> 'conferido' and not ${TIRADO_PELO_FAROL('')}`,
+        [id],
+      );
       if (g.rows[0].situacao !== 'pronta' || faltam.rows[0].n > 0) {
         await cliente.query('rollback');
         return resposta.status(409).send({
@@ -976,7 +972,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
                    from treino_quadro q where q.lanche_id = l.id) as quadros
            from treino_lanche l
            join treino_gravacao g on g.id = l.gravacao_id
-          where l.loja_id = $1 and l.situacao = 'conferido'
+          where l.loja_id = $1 and l.situacao = 'conferido' and l.pelo_farol is distinct from 'sozinho'
           order by l.conferido_em desc nulls last, l.id
           limit $2`,
         [agente.lojaId, LIMITE_DOS_CONFERIDOS],
@@ -1109,5 +1105,96 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
     }
     req.log.info({ loja: id, sugestao: sugestao.chave, decisao: corpo.decisao, junto, por: s.usuarioId }, 'sugestão para as fichas RESPONDIDA');
     return { chave: sugestao.chave, decisao: corpo.decisao, junto };
+  });
+
+  // ───────────────────── o treino automático (B3, migration 067) ─────────────────────
+
+  // o cartão do treino automático (o protótipo aprovado em 17/12/2026): ligado ou não, quem mudou, se a loja já tem o
+  // pacote novo (perguntou quantos lanches mandar), o resumo da última noite e os números da regra
+  app.get('/v1/lojas/:id/treino/automatico', async (req, resposta) => {
+    const s = await quem(req, resposta);
+    if (!s) return;
+    const { id } = req.params as { id: string };
+    if (!UUID.test(id)) return naoAchei(resposta, 'não existe essa loja');
+    const r = await pool.query<{ ligado: boolean | null; mudou_em: Date | null; mudou_por: string | null; envio_perguntado_em: Date | null }>(
+      `select t.ligado, t.mudou_em, u.nome as mudou_por, t.envio_perguntado_em
+         from loja l
+         left join treino_automatico t on t.loja_id = l.id
+         left join usuario u on u.id = t.mudou_por
+        where l.id = $1 and l.tenant_id = $2`,
+      [id, s.tenantId],
+    );
+    const t = r.rows[0];
+    if (!t) return naoAchei(resposta, 'não existe essa loja');
+    return {
+      ligado: t.ligado === true,
+      mudouEm: t.mudou_em,
+      mudouPor: t.mudou_por,
+      /** O computador da loja já perguntou quantos lanches mandar (B3-2): o pacote novo chegou. Sem isto, não liga. */
+      lojaPerguntou: t.envio_perguntado_em !== null,
+      /** B3-9: quem liga e desliga é a diretoria. */
+      podeLigar: ehDiretoria(s),
+      /** A última noite com o treino automático. Nulo = nenhuma ainda. */
+      noite: await resumoDaNoite(pool, id),
+      /** Os números da regra (os mesmos que a API usa): a tela os escreve no cartão. */
+      regra: {
+        parteDaFicha: PARTE_DA_FICHA,
+        notaSemDuvida: NOTA_SEM_DUVIDA,
+        auditoriaUmEm: AUDITORIA_UM_EM,
+        amostraSemFila: TREINO_AUTOMATICO.amostraSemFila,
+        diasParaConferir: TREINO_AUTOMATICO.diasParaConferir,
+        porNoite: TREINO_AUTOMATICO.porNoiteLigado,
+      },
+    };
+  });
+
+  app.put('/v1/lojas/:id/treino/automatico', async (req, resposta) => {
+    const s = await quem(req, resposta);
+    if (!s) return;
+    if (!ehDiretoria(s)) return resposta.status(403).send({ erro: 'so_diretoria', mensagem: 'só a diretoria liga e desliga o treino automático' });
+    const { id } = req.params as { id: string };
+    if (!UUID.test(id)) return naoAchei(resposta, 'não existe essa loja');
+    const corpo = req.body as Record<string, unknown> | null;
+    if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo) || Object.keys(corpo).some((k) => k !== 'ligado') || typeof corpo.ligado !== 'boolean') {
+      return invalido(resposta, 'ligado: true ou false (e nada mais)');
+    }
+    const ligado = corpo.ligado;
+    const r = await pool.query<{ ligado: boolean | null; envio_perguntado_em: Date | null }>(
+      `select t.ligado, t.envio_perguntado_em from loja l left join treino_automatico t on t.loja_id = l.id where l.id = $1 and l.tenant_id = $2`,
+      [id, s.tenantId],
+    );
+    const t = r.rows[0];
+    if (!t) return naoAchei(resposta, 'não existe essa loja');
+    // B3-2: sem o pacote novo, a loja segue mandando só a amostra — ligado, o Farol veria 20 de 180
+    if (ligado && !t.envio_perguntado_em) {
+      return resposta.status(409).send({ erro: 'loja_sem_pacote', mensagem: 'o computador da loja precisa do pacote novo antes de ligar o treino automático' });
+    }
+    // só o que muda grava (o "Ligado em" é de quando ligou): desligar o desligado não escreve nada, e dois cliques
+    // juntos mudam uma vez (a condição está também na gravação)
+    if ((t.ligado === true) === ligado) return { ligado };
+    const mudou = await pool.query(
+      `insert into treino_automatico (loja_id, ligado, mudou_em, mudou_por) values ($1, $2, now(), $3)
+       on conflict (loja_id) do update set ligado = excluded.ligado, mudou_em = excluded.mudou_em, mudou_por = excluded.mudou_por
+        where treino_automatico.ligado is distinct from excluded.ligado`,
+      [id, ligado, s.usuarioId],
+    );
+    if (mudou.rowCount) req.log.info({ loja: id, ligado, por: s.usuarioId }, `treino automático ${ligado ? 'LIGADO' : 'DESLIGADO'}`);
+    return { ligado };
+  });
+
+  // B3-2: quantos lanches a loja manda por noite, a cada volta do computador dela. Ligado: todos (até 200 por canal);
+  // desligado: nulo — a loja segue com a conta dela (a pausa de hoje). A pergunta fica anotada: o cartão só deixa ligar
+  // depois dela (o pacote novo chegou). A loja sai do token, nunca do pedido.
+  app.get('/v1/agentes/treino/envio', async (req, resposta) => {
+    const agente = await doAgente(req, resposta);
+    if (!agente) return;
+    const r = await pool.query<{ ligado: boolean }>(
+      `insert into treino_automatico (loja_id, envio_perguntado_em) values ($1, now())
+       on conflict (loja_id) do update set envio_perguntado_em = now()
+       returning ligado`,
+      [agente.lojaId],
+    );
+    const ligado = r.rows[0]?.ligado === true;
+    return resposta.header('cache-control', 'no-store').send({ ligado, porNoite: ligado ? TREINO_AUTOMATICO.porNoiteLigado : null });
   });
 }

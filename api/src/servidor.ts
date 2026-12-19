@@ -17,6 +17,7 @@ import { migrarNaSubida } from './migracao.js';
 import { configDoRegem } from './regem.js';
 import { apagarRecortesVencidos } from './rotas/marcar.js';
 import { apagarQuadrosVencidos } from './rotas/treino.js';
+import { tirarOsQueEsperamDemais } from './treino-automatico.js';
 
 const PORTA = Number(process.env.PORT ?? 3000);
 
@@ -180,6 +181,7 @@ const INTERVALO_DOS_QUADROS_MS = 3600_000;
 let avisouQuadrosSemTabela = false;
 let avisouRecortesSemTabela = false;
 let avisouPedidosSemTabela = false;
+let avisouTreinoSemColuna = false;
 const quadros = setInterval(() => {
   if (porta.recusando) return;
   void apagarQuadrosVencidos(pool)
@@ -228,6 +230,23 @@ const quadros = setInterval(() => {
         return;
       }
       app.log.error(e, 'a limpeza da fila da cozinha guardada falhou');
+    });
+  // B3-8 (migration 067): o que espera a pessoa há mais de 7 dias, com o treino automático, sai (pulado, sem as fotos)
+  void tirarOsQueEsperamDemais(pool)
+    .then((n) => {
+      avisouTreinoSemColuna = false;
+      if (n > 0) app.log.info({ lanches: n }, 'lanches do treino automático que esperavam demais TIRADOS (7 dias, sem as fotos)');
+    })
+    .catch((e) => {
+      const codigo = (e as { code?: string }).code;
+      if (codigo === '42P01' || codigo === '42703') {
+        if (!avisouTreinoSemColuna) {
+          avisouTreinoSemColuna = true;
+          app.log.warn('a saída dos lanches que esperam demais está parada: falta a migration 067');
+        }
+        return;
+      }
+      app.log.error(e, 'a saída dos lanches que esperam demais falhou');
     });
 }, INTERVALO_DOS_QUADROS_MS);
 quadros.unref();

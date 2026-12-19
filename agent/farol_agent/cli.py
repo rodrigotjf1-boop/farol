@@ -1205,14 +1205,13 @@ def cmd_servir(args: argparse.Namespace) -> int:
             from farol_agent.recortes_na_nuvem import por_noite as marcar_por_noite
 
             # A noite lida por passos sobe para a conferência (uma amostra por noite), também com a loja fechada; e,
-            # com ela, os recortes da noite para MARCAR (A24 F3; `FAROL_MARCAR_POR_NOITE`, 0 desliga).
-            n_por_noite = por_noite(os.environ.get(VARIAVEL_POR_NOITE))
-            if n_por_noite:
-                conferencia_em_fundo = ConferenciaEmFundo(
-                    cliente, args.config, canais_ao_vivo, por_noite=n_por_noite,
-                    marcar_por_noite=marcar_por_noite(os.environ.get(MARCAR_POR_NOITE)),
-                )
-                conferencia_em_fundo.iniciar()
+            # com ela, os recortes da noite para MARCAR (A24 F3; `FAROL_MARCAR_POR_NOITE`, 0 desliga). A linha sobe
+            # mesmo com a amostra da loja em 0: a nuvem pode pedir a noite inteira (o treino automático, B3).
+            conferencia_em_fundo = ConferenciaEmFundo(
+                cliente, args.config, canais_ao_vivo, por_noite=por_noite(os.environ.get(VARIAVEL_POR_NOITE)),
+                marcar_por_noite=marcar_por_noite(os.environ.get(MARCAR_POR_NOITE)),
+            )
+            conferencia_em_fundo.iniciar()
         # a janela que segue (a janela de cada metade anda com a peça empurrada): só com os passos
         janela_segue = passos and guardar and janela_segue_ligada(os.environ.get(JANELA_SEGUE))
         # sem as metades fantasmas (o mesmo pão contado duas vezes, o círculo no alumínio): só com os passos

@@ -40,6 +40,11 @@ volta para ali.
 
 **Dorme:** liga com o juiz de ingrediente (`FAROL_BANCADA_INGREDIENTES`, com os passos e a guarda dos quadros).
 `FAROL_CONFERENCIA_POR_NOITE` muda a amostra; 0 desliga.
+
+**O treino automático (B3, `contratos/envio-do-treino.json`):** a cada `PERGUNTA_S` a loja pergunta à nuvem quantos
+lanches mandar. Ligado no console, a nuvem pede todos os da noite (até `MAX_POR_NOITE` por canal) — ela confirma sozinha
+o que bate com um pedido só, e vale mesmo com a variável em 0 (quem liga é a diretoria). Desligado, ou a pergunta sem
+resposta, a conta da loja (a variável).
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ import threading
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from time import monotonic
 from typing import Any, Callable, Protocol
 
 from farol_agent import imagens
@@ -77,6 +83,9 @@ POR_NOITE = 20
 MAX_POR_NOITE = 200
 # A volta da linha de execução.
 PAUSA_S = 300.0
+# B3: de quanto em quanto tempo a loja pergunta à nuvem quantos lanches mandar (também com a loja aberta: a pergunta
+# avisa a nuvem de que o pacote novo chegou, e o console só deixa ligar o treino automático depois dela).
+PERGUNTA_S = 600.0
 # A noite termina na folga da leitura depois de fechar; os passos do último lanche são lidos logo depois (até 60 s).
 MARGEM = timedelta(minutes=5)
 # O limite do contrato para a gravação `ao-vivo`.
@@ -120,6 +129,16 @@ def por_noite(valor: str | None) -> int:
     except ValueError:
         _log.warning("conferência: %s=%r não é um número; fico com %d lanches por noite", VARIAVEL_POR_NOITE, valor, POR_NOITE)
         return POR_NOITE
+    return min(MAX_POR_NOITE, max(0, n))
+
+
+def por_noite_da_nuvem(resposta: Any) -> int | None:
+    """A resposta de `GET /v1/agentes/treino/envio`: o `porNoite` (o teto), ou nulo = a conta da loja. Torta = nulo."""
+    if not isinstance(resposta, dict):
+        return None
+    n = resposta.get("porNoite")
+    if isinstance(n, bool) or not isinstance(n, int):
+        return None
     return min(MAX_POR_NOITE, max(0, n))
 
 
@@ -431,6 +450,7 @@ class ConferenciaEmFundo:
         self, cliente: ClienteDaConferencia, caminho_config: str | Path, canais: list[int], *,
         por_noite: int = POR_NOITE, relogio: Callable[[], datetime] = datetime.now, pausa_s: float = PAUSA_S,
         folga: timedelta = timedelta(minutes=FOLGA_FECHAMENTO_MIN), marcar_por_noite: int = 0,
+        pergunta_s: float = PERGUNTA_S,
     ) -> None:
         self.cliente = cliente
         # A24 F3: os recortes de cada noite que sobem para marcar (`recortes_na_nuvem`); 0 desliga
@@ -439,13 +459,49 @@ class ConferenciaEmFundo:
         self.raiz = self.caminho_config.parent / PASTA_DA_BANCADA
         self.base = BaseDaLoja.ao_lado(caminho_config)
         self.canais = list(canais)
+        # a conta da loja (`FAROL_CONFERENCIA_POR_NOITE`); a nuvem pode pedir outra (o treino automático, B3)
         self.por_noite = por_noite
         self._relogio, self.pausa_s, self.folga = relogio, pausa_s, folga
+        self.pergunta_s = pergunta_s
+        self._perguntou_em: float | None = None
+        self._da_nuvem: int | None = None
         self._lidos: dict[Path, tuple[float, LancheLido | None]] = {}
         self._avisou_sem_horario = False
         self._ultimo_erro: str | None = None
+        self._ultima_falha_da_pergunta: str | None = None
         self._parar = threading.Event()
         self._linha: threading.Thread | None = None
+
+    # ── quantos lanches por noite (B3) ──
+
+    def quantos(self) -> int:
+        """Quantos lanches de cada noite sobem, por canal: o que a nuvem pediu (o treino automático ligado), senão a
+        conta da loja. Pergunta à nuvem a cada `pergunta_s`; sem resposta, a conta da loja até a próxima pergunta."""
+        agora = monotonic()
+        if self._perguntou_em is None or agora - self._perguntou_em >= self.pergunta_s:
+            self._perguntou_em = agora
+            self._da_nuvem = self._perguntar()
+        return self._da_nuvem if self._da_nuvem is not None else self.por_noite
+
+    def _perguntar(self) -> int | None:
+        pergunta = getattr(self.cliente, "envio_do_treino", None)
+        if pergunta is None:
+            return None
+        try:
+            n = por_noite_da_nuvem(pergunta())
+        except ErroDaNuvem as e:
+            # a nuvem de antes do B3 (404), a rede, 5xx, 401…: a conta da loja; a mesma falha não volta ao registro
+            motivo = str(e)
+            if motivo != self._ultima_falha_da_pergunta:
+                _log.info("conferência: a nuvem não disse quantos lanches mandar (%s); fico com %d", motivo, self.por_noite)
+                self._ultima_falha_da_pergunta = motivo
+            return None
+        self._ultima_falha_da_pergunta = None
+        if n is not None and n != self._da_nuvem:
+            _log.info("conferência: o treino automático está ligado; sobem até %d lanches por noite em cada canal", n)
+        elif n is None and self._da_nuvem is not None:
+            _log.info("conferência: o treino automático foi desligado; volto à conta da loja (%d)", self.por_noite)
+        return n
 
     # ── a leitura das pastas ──
 
@@ -534,7 +590,8 @@ class ConferenciaEmFundo:
 
     def volta(self) -> Volta | None:
         """Uma volta: com a loja fechada, sobem os lanches escolhidos das noites terminadas que ainda não subiram."""
-        if self.por_noite <= 0:
+        n_por_noite = self.quantos()
+        if n_por_noite <= 0:
             return None
         config_json = ler_do_disco(self.caminho_config)
         if not config_json:
@@ -557,7 +614,7 @@ class ConferenciaEmFundo:
             for noite, lanches in sorted(self.noites(canal, janelas, agora.date()).items(), key=lambda x: x[0].inicio):
                 if noite.fim + MARGEM > agora or noite.chave in encerradas:
                     continue
-                escolhidos = amostra(lanches, self.por_noite)
+                escolhidos = amostra(lanches, n_por_noite)
                 novos = 0
                 for lanche in escolhidos:
                     if self._parar.is_set():

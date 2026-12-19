@@ -42,12 +42,14 @@ import { chaveDoIngrediente, GavetaDoIngrediente, type AlvoDaGaveta } from '@/co
 import { dataNaLoja, frase, horaNaLoja, numero, plural } from '@/componentes/formatos';
 import { GavetaDaGravacao } from '@/componentes/treino/gaveta-da-gravacao';
 import { AmostraDaCor, AndamentoDaMeta, EtiquetaDaCor } from '@/componentes/treino/andamento-do-ingrediente';
+import { CartaoDoTreinoAutomatico, type AutomaticoNaTela } from '@/componentes/treino/cartao-do-treino-automatico';
 import { ehPao } from '@/componentes/treino/conferencia-por-passo';
 import { GavetaDoLanche, quandoDaGravacao } from '@/componentes/treino/gaveta-do-lanche';
 import { REGUA_PADRAO, situacaoDoIngrediente } from '@/componentes/treino/meta-do-ingrediente';
 import { corDaPaleta, FIXA } from '@/componentes/treino/regra-da-bancada';
 import { PainelDasSugestoes } from '@/componentes/treino/painel-das-sugestoes';
 import { mensagemDaRevisao, seloDoAdicional } from '@/componentes/treino/para-rever';
+import { chipsDoFarol, confirmadoSozinho } from '@/componentes/treino/pelo-farol';
 import { useAvisar } from '@/componentes/ui/avisos';
 import { Botao, classesDoBotao } from '@/componentes/ui/botao';
 import { AJUDA } from '@/componentes/ui/campo';
@@ -72,8 +74,9 @@ import {
 
 type Aba = 'lanches' | 'marcar' | 'ingredientes' | 'sugestoes' | 'gravacoes';
 // "rever" (o protótipo aprovado em 06/11/2026): os conferidos "não era um lanche" com um ingrediente que só vai num
-// lanche — a lista vem da API (`rever`), inteira, os mais antigos primeiro
-type FiltroDosLanches = 'conferir' | 'rever' | 'conferidos' | 'pulados';
+// lanche — a lista vem da API (`rever`), inteira, os mais antigos primeiro. "sozinhos" (B3): os conferidos que o Farol
+// confirmou sozinho ("Ver os confirmados sozinhos", no cartão do treino automático)
+type FiltroDosLanches = 'conferir' | 'rever' | 'conferidos' | 'sozinhos' | 'pulados';
 type FiltroDosIngredientes = 'todos' | 'aprendendo' | 'meta' | 'semex' | 'semfoto';
 
 // "Marcar ingredientes" (A24 F3, protótipo aprovado em 24/10/2026): a pilha de cada recorte da noite; leva o NOVO
@@ -97,9 +100,12 @@ const SEM_LEITURA: { tom: Tom; texto: string } = { tom: 'neutro', texto: 'sem le
 
 const mensagemDe = (e: unknown): string => (e instanceof ErroDaApi ? e.message : 'não deu certo');
 
+/** O que o treino automático tirou sem conferir (B3-7, B3-8): não volta, e a gravação não espera por ele. */
+const tiradosDa = (g: GravacaoDeTreino) => g.tirados ?? 0;
+
 /** O que a gravação é, no chip da linha dela. */
 function situacaoDaGravacao(g: GravacaoDeTreino): { tom: Tom; texto: string; sobre: string | null } {
-  const faltam = g.lanches - g.conferidos;
+  const faltam = g.lanches - g.conferidos - tiradosDa(g);
   switch (g.situacao) {
     case 'programada':
       return { tom: 'neutro', texto: 'programada', sobre: 'a loja busca no gravador depois do horário e lê' };
@@ -155,6 +161,8 @@ export default function Treinamento() {
   const [apagando, setApagando] = useState<GravacaoDeTreino | null>(null);
   const [ocupadoApagar, setOcupadoApagar] = useState(false);
   const [erroApagar, setErroApagar] = useState<string | null>(null);
+  // o cartão do treino automático (B3) vem à parte: se não vier, o resto do treinamento segue e só o cartão diz
+  const [auto, setAuto] = useState<AutomaticoNaTela>({ estado: 'carregando' });
   const botoes = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const carregar = useCallback(async (): Promise<TreinoDaLoja | null> => {
@@ -200,25 +208,41 @@ export default function Treinamento() {
     [id],
   );
 
+  // só a resposta da leitura mais nova vale (ligar e, logo depois, recarregar)
+  const leituraDoAuto = useRef(0);
+  const carregarAuto = useCallback(async () => {
+    const minha = ++leituraDoAuto.current;
+    try {
+      const a = await treinoApi.automatico(id);
+      if (minha === leituraDoAuto.current) setAuto({ estado: 'pronto', a });
+    } catch (e) {
+      if (minha === leituraDoAuto.current) setAuto({ estado: 'erro', mensagem: mensagemDe(e) });
+    }
+  }, [id]);
+
   useEffect(() => {
     setD(null);
     setIngredientes(null);
     setRecortes(null);
+    setAuto({ estado: 'carregando' });
     void carregar();
     void carregarIngredientes();
     void carregarRecortes();
-  }, [carregar, carregarIngredientes, carregarRecortes]);
+    void carregarAuto();
+  }, [carregar, carregarIngredientes, carregarRecortes, carregarAuto]);
 
   // ───────────────────────── as listas ─────────────────────────
 
   const listas = useMemo(() => {
     const lanches = d?.lanches ?? [];
+    const conferidos = lanches
+      .filter((l) => l.situacao === 'conferido')
+      .sort((a, b) => Date.parse(b.conferidoEm ?? '') - Date.parse(a.conferidoEm ?? ''));
     return {
       conferir: lanches.filter((l) => l.situacao === 'conferir'),
       rever: d?.rever ?? [],
-      conferidos: lanches
-        .filter((l) => l.situacao === 'conferido')
-        .sort((a, b) => Date.parse(b.conferidoEm ?? '') - Date.parse(a.conferidoEm ?? '')),
+      conferidos,
+      sozinhos: conferidos.filter(confirmadoSozinho),
       pulados: lanches.filter((l) => l.situacao === 'pulado'),
     };
   }, [d]);
@@ -247,6 +271,8 @@ export default function Treinamento() {
   // ───────────────────────── a gaveta do lanche ─────────────────────────
 
   async function depoisDaGaveta(texto: string, de: FiltroDosLanches, saiu: string, fechar: boolean, salvo?: { produto: string | null; sugestaoVista: string | null }) {
+    // o resumo da noite conta quantos ainda esperam conferência
+    void carregarAuto();
     if (de === 'rever') {
       // a mensagem da revisão diz o que aconteceu pela lista RECARREGADA: se saiu da fila, e quantos faltam
       const r = await carregar();
@@ -326,6 +352,10 @@ export default function Treinamento() {
     botoes.current[nova]?.focus();
   }
 
+  // B3-6: os confirmados sozinhos ficam fora das contas do placar, mas são conferidos (a lista Conferidos os mostra)
+  const conferidosAoTodo = (d?.contas.conferidos ?? 0) + (d?.contas.sozinhos ?? 0);
+  // "Confirmados sozinhos": também os que alguém conferiu de novo — como no resumo da noite (sem a API nova, a lista)
+  const sozinhosAoTodo = d?.contas.sozinhos !== undefined ? d.contas.sozinhos + (d.contas.revistos ?? 0) : listas.sozinhos.length;
   const canais = [...new Set((d?.gravacoes ?? []).flatMap((g) => (g.canal ? [g.canal.numero !== null ? `${g.canal.nome} · canal ${g.canal.numero}` : g.canal.nome] : [])))];
   // Sem ingrediente nenhum nas fichas (e sem órfão): a loja não tem fichas — o treinamento não tem com o que comparar
   const semFichas = ingredientes !== null && ingredientes.ingredientes.length === 0 && ingredientes.orfaos.length === 0;
@@ -481,6 +511,19 @@ export default function Treinamento() {
 
           {aba === 'lanches' && (
             <div role="tabpanel" id="painel-lanches" aria-labelledby="aba-lanches" className="flex animate-sobe flex-col gap-3">
+              <CartaoDoTreinoAutomatico
+                lojaId={id}
+                fuso={fuso}
+                auto={auto}
+                aoMudar={async () => {
+                  await Promise.all([carregarAuto(), carregar()]);
+                }}
+                aoTentarDeNovo={() => {
+                  setAuto({ estado: 'carregando' });
+                  void carregarAuto();
+                }}
+                aoVerSozinhos={() => setFiltro('sozinhos')}
+              />
               <div className="flex flex-wrap items-center gap-2.5">
                 <Segmentado
                   rotulo="Quais lanches"
@@ -492,7 +535,11 @@ export default function Treinamento() {
                     ...(listas.rever.length > 0 || filtro === 'rever'
                       ? [{ valor: 'rever' as const, rotulo: `Para rever ${numero(listas.rever.length)}`, ponto: listas.rever.length > 0 }]
                       : []),
-                    { valor: 'conferidos', rotulo: `Conferidos ${numero(d.contas.conferidos)}` },
+                    // B3: os confirmados sozinhos também estão em Conferidos (fora do placar: B3-6)
+                    { valor: 'conferidos', rotulo: `Conferidos ${numero(conferidosAoTodo)}` },
+                    ...(listas.sozinhos.length > 0 || filtro === 'sozinhos'
+                      ? [{ valor: 'sozinhos' as const, rotulo: `Confirmados sozinhos ${numero(sozinhosAoTodo)}` }]
+                      : []),
                     { valor: 'pulados', rotulo: `Pulados ${numero(listas.pulados.length)}` },
                   ]}
                 />
@@ -500,7 +547,9 @@ export default function Treinamento() {
               <PainelDosLanches
                 filtro={filtro}
                 listas={listas}
-                conferidosAoTodo={d.contas.conferidos}
+                conferidosAoTodo={filtro === 'sozinhos' ? sozinhosAoTodo : conferidosAoTodo}
+                parteDaFicha={auto.estado === 'pronto' ? auto.a.regra.parteDaFicha : undefined}
+                automaticoLigado={auto.estado === 'pronto' && auto.a.ligado}
                 gravacaoDe={gravacaoDe}
                 gravacoes={d.gravacoes}
                 fuso={fuso}
@@ -609,7 +658,7 @@ export default function Treinamento() {
           fuso={fuso}
           posicao={posicao >= 0 ? `${posicao + 1} de ${lista.length} para ${aberto.de === 'rever' ? 'rever' : 'conferir'}` : null}
           foraDasFichas={foraDasFichas}
-          aoSalvar={(texto, salvo) => void depoisDaGaveta(texto, aberto.de, aberto.id, aberto.de === 'conferidos', salvo)}
+          aoSalvar={(texto, salvo) => void depoisDaGaveta(texto, aberto.de, aberto.id, aberto.de === 'conferidos' || aberto.de === 'sozinhos', salvo)}
           aoPular={(texto) => void depoisDaGaveta(texto, aberto.de, aberto.id, false)}
           aoFechar={() => setAberto(null)}
         />
@@ -720,7 +769,9 @@ function Numeros({ d, daBancada, fuso }: { d: TreinoDaLoja; daBancada: Ingredien
   const fora = conferidos - eramLanche;
   const visiveis = daBancada.filter((i) => i.visivel);
   const comExemplo = visiveis.filter((i) => i.exemplos > 0).length;
-  const porGravacao = d.gravacoes.filter((g) => g.conferidos > 0);
+  // B3-6: o confirmado sozinho não entra na conta de cada gravação (o Farol não mede a si mesmo)
+  const daPessoa = (g: GravacaoDeTreino) => g.conferidos - (g.sozinhos ?? 0);
+  const porGravacao = d.gravacoes.filter((g) => daPessoa(g) > 0);
   const meta = d.meta;
   const naMeta = eramLanche >= meta.minimo && acertou / eramLanche >= meta.acerto;
   const sobreAMeta =
@@ -816,7 +867,7 @@ function Numeros({ d, daBancada, fuso }: { d: TreinoDaLoja; daBancada: Ingredien
                   </span>{' '}
                   <span className="col-span-2 col-start-1 row-start-3 text-xs text-farol-suave sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:text-right sm:text-[13px]">
                     <span className="sm:hidden">não era um lanche: </span>
-                    <b className="font-mono font-semibold text-farol-tinta tabular-nums">{numero(g.conferidos - g.eramLanche)}</b>
+                    <b className="font-mono font-semibold text-farol-tinta tabular-nums">{numero(daPessoa(g) - g.eramLanche)}</b>
                   </span>
                 </li>
               );
@@ -852,14 +903,20 @@ function PainelDosLanches({
   filtro,
   listas,
   conferidosAoTodo,
+  parteDaFicha,
+  automaticoLigado = false,
   gravacaoDe,
   gravacoes,
   fuso,
   aoAbrir,
 }: {
   filtro: FiltroDosLanches;
+  /** O treino automático está ligado: "Para conferir" traz só o que o Farol não confirmou (B3). */
+  automaticoLigado?: boolean;
   listas: Record<Exclude<FiltroDosLanches, 'rever'>, LancheNaFila[]> & { rever: LancheParaRever[] };
   conferidosAoTodo: number;
+  /** A trava dos 40% (B3), do cartão do treino automático; sem ele, a da regra. */
+  parteDaFicha?: number;
   gravacaoDe: Map<string, GravacaoDeTreino>;
   gravacoes: GravacaoDeTreino[];
   fuso: string;
@@ -879,6 +936,13 @@ function PainelDosLanches({
       return (
         <Vazio icone={ClipboardList} titulo="Nenhum lanche conferido ainda">
           Os lanches que alguém conferir aparecem aqui, com o que o Farol tinha achado.
+        </Vazio>
+      );
+    }
+    if (filtro === 'sozinhos') {
+      return (
+        <Vazio icone={ClipboardList} titulo="Nenhum confirmado sozinho na lista">
+          Os lanches que o Farol confirmar sozinho, com o treino automático ligado, aparecem aqui e em Conferidos.
         </Vazio>
       );
     }
@@ -904,15 +968,41 @@ function PainelDosLanches({
 
   return (
     <>
-      {filtro === 'conferir' && <p className={AJUDA}>Primeiro os lanches em que o Farol tem mais dúvida: é onde a sua conferência ensina mais.</p>}
-      {filtro === 'conferidos' && conferidosAoTodo > lista.length && (
+      {filtro === 'conferir' && (
+        <p className={AJUDA}>
+          {automaticoLigado
+            ? 'Só os lanches que o Farol não confirmou sozinho, cada um com o porquê. Os que ele confirmou estão em Conferidos.'
+            : 'Primeiro os lanches em que o Farol tem mais dúvida: é onde a sua conferência ensina mais.'}
+        </p>
+      )}
+      {filtro === 'sozinhos' && (
+        <p className={AJUDA}>
+          Os que o Farol confirmou sozinho, pela regra do treino automático. Eles ensinam a bancada, mas ficam fora do placar: o Farol não mede a si
+          mesmo. Abra um para conferir de novo.
+        </p>
+      )}
+      {(filtro === 'conferidos' || filtro === 'sozinhos') && conferidosAoTodo > lista.length && (
         <p className={AJUDA}>Os {numero(lista.length)} conferidos mais recentes; os números contam todos.</p>
       )}
-      <ul className={`${CARTAO} divide-y divide-farol-borda overflow-hidden`} aria-label={filtro === 'conferir' ? 'Lanches para conferir' : filtro === 'pulados' ? 'Lanches pulados' : 'Lanches conferidos'} data-lanches={filtro}>
+      <ul
+        className={`${CARTAO} divide-y divide-farol-borda overflow-hidden`}
+        aria-label={
+          filtro === 'conferir'
+            ? 'Lanches para conferir'
+            : filtro === 'pulados'
+              ? 'Lanches pulados'
+              : filtro === 'sozinhos'
+                ? 'Lanches confirmados sozinhos pelo Farol'
+                : 'Lanches conferidos'
+        }
+        data-lanches={filtro}
+      >
         {lista.map((l) => {
           // antes da identificação dos ingredientes, nenhuma etapa tem leitura: não é "uma etapa", é o lanche todo
           const motivo = l.semLeitura ? SEM_LEITURA : MOTIVO[l.motivo];
           const certo = l.acertou === true;
+          // B3: o que o treino automático decidiu e por quê (nulo = a linha de sempre)
+          const doFarol = chipsDoFarol(l, parteDaFicha);
           return (
             <li key={l.id}>
               <button
@@ -936,15 +1026,25 @@ function PainelDosLanches({
                       {l.situacao === 'conferido' && l.conferidoPor ? ` · conferido por ${l.conferidoPor}` : ''}
                     </small>
                   </span>
-                  <span className="flex min-w-0 flex-wrap gap-1.5 md:flex-[1.5_1_0%]">
-                    {l.situacao === 'conferido' ? (
-                      certo ? (
-                        <Chip tom="ok">o Farol acertou</Chip>
-                      ) : (
-                        <Chip tom="critico" quebra>
-                          {l.palpite ? `o Farol achou ${l.palpite.produto}` : 'o Farol não tinha palpite'}
+                  <span className="flex min-w-0 flex-wrap gap-1.5 md:flex-[1.5_1_0%]" data-chips-do-lanche>
+                    {doFarol ? (
+                      doFarol.map((c) => (
+                        <Chip key={c.texto} tom={c.tom} quebra>
+                          {c.texto}
                         </Chip>
-                      )
+                      ))
+                    ) : l.situacao === 'conferido' ? (
+                      <>
+                        {certo ? (
+                          <Chip tom="ok">o Farol acertou</Chip>
+                        ) : (
+                          <Chip tom="critico" quebra>
+                            {l.palpite ? `o Farol achou ${l.palpite.produto}` : 'o Farol não tinha palpite'}
+                          </Chip>
+                        )}
+                        {/* conferido de novo por alguém: volta a contar no placar, e a linha diz que o Farol tinha confirmado */}
+                        {l.peloFarol === 'revisto' && <Chip tom="vazado">o Farol tinha confirmado sozinho</Chip>}
+                      </>
                     ) : (
                       <>
                         <Chip quebra>{l.palpite ? `o Farol acha: ${l.palpite.produto}` : 'sem palpite'}</Chip>
@@ -1257,7 +1357,9 @@ function LinhaDaGravacao({
   const deOnde = [ORIGEM[g.origem], g.canal ? (g.canal.numero !== null ? `${g.canal.nome} · canal ${g.canal.numero}` : g.canal.nome) : null].filter(Boolean).join(' · ');
   // do protótipo: cancela-se o que ainda não começou; apagam-se as imagens da gravação já conferida
   const cancela = podeConfigurar && (g.situacao === 'programada' || g.situacao === 'fila');
-  const apaga = podeConfigurar && g.situacao === 'pronta' && g.lanches > 0 && g.conferidos === g.lanches;
+  // o que o treino automático tirou (B3-7, B3-8) já saiu sem as fotos: não segura a gravação
+  const faltam = g.lanches - g.conferidos - tiradosDa(g);
+  const apaga = podeConfigurar && g.situacao === 'pronta' && g.lanches > 0 && faltam === 0;
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 max-sm:px-3" data-gravacao={g.id}>
       <span className="flex min-w-0 flex-[1_1_220px] flex-col">
@@ -1273,9 +1375,9 @@ function LinhaDaGravacao({
         )}
         {s.sobre && <span className="break-words font-mono text-xs text-farol-suave">{s.sobre}</span>}
       </span>
-      {(g.situacao === 'pronta' && g.lanches > g.conferidos) || cancela || apaga ? (
+      {(g.situacao === 'pronta' && faltam > 0) || cancela || apaga ? (
         <span className="flex flex-wrap gap-2">
-          {g.situacao === 'pronta' && g.lanches > g.conferidos && (
+          {g.situacao === 'pronta' && faltam > 0 && (
             <Botao mini onClick={aoConferir}>
               Conferir
             </Botao>

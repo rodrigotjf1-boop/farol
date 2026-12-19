@@ -15,11 +15,15 @@ import {
   certezaDa,
   comecos,
   conferiveis,
+  corpoPorPasso,
   ehPao,
+  fnv1a,
+  paoPelasPecas,
   semRespostas,
   type RespostasPorPasso,
 } from '../../web/componentes/treino/passos-puros.ts';
 import {
+  AUDITORIA_UM_EM,
   avaliarItem,
   avaliarPedido,
   comparar,
@@ -31,14 +35,19 @@ import {
   lista,
   maisPertoPelasFichas,
   nomeFalado,
+  NOTA_SEM_DUVIDA,
   PALETA,
   paoDaFicha,
+  PARTE_DA_FICHA,
   passosLidos,
   produtoDoItem,
   respostasDoCerto,
   resultadoDoKds,
+  treinoAutomatico,
   vistosDosPassos,
   vocabularioDo,
+  filaDoTreino,
+  type ComboDaBase,
   type Visto,
 } from '../../web/componentes/treino/regra-da-bancada.ts';
 import type { EtapaDoLanche, ItemAbertoNoKds, PedidoAbertoNoKds } from '../../web/lib/api.ts';
@@ -566,5 +575,324 @@ describe('a bancada pintada: as respostas do "Certo" e o pão pela ficha (BA-7)'
     assert.deepEqual(s.r.passos[6], { v: 'outro', nome: '' }, 'o lanche não decide: fica como estava');
     assert.equal(s.passos, 8, 'o "Era outro" sem o nome que ficou não conta');
     assert.deepEqual(r.passos, antes);
+  });
+});
+
+// ───────────────────────── o treino automático (B3) ─────────────────────────
+
+describe('o treino automático (B3): a regra que roda na nuvem', () => {
+  const ids = Array.from({ length: 400 }, (_, i) => `lanche-${i}`);
+  const SOZINHO = ids.find((x) => fnv1a(x) % AUDITORIA_UM_EM !== 0)!;
+  const AUDITORIA = ids.find((x) => fnv1a(x) % AUDITORIA_UM_EM === 0)!;
+  const comQuadro = (e: EtapaDoLanche): EtapaDoLanche => ({ ...e, quadroId: `q-${e.hora}` });
+  /** Um passo lido, com a nota do juiz e o recorte. */
+  const lido = (leu: string | null, nota = 0.8, candidatos?: string[]) =>
+    comQuadro(etapa('passo', leu, candidatos ?? (leu ? [leu] : []), leu ? nota : undefined));
+  const lanche = (
+    etapas: EtapaDoLanche[],
+    id = SOZINHO,
+    extra: { porPassos?: boolean; pecas?: number | null; combos?: ComboDaBase[]; foraDaCozinha?: Array<{ id: string; nome: string }> } = {},
+  ) => ({
+    ...BASE,
+    id,
+    porPassos: true,
+    pecas: null,
+    etapas,
+    // a lata não passa pela cozinha (a base diz): aberta no KDS, não é lanche nenhum
+    foraDaCozinha: [{ id: 'coca', nome: 'Coca-Cola' }],
+    ...extra,
+  });
+  const numerado = (id: string, numero: number, itens: ItemAbertoNoKds[]): PedidoAbertoNoKds => ({ ...pedido(id, itens), numero });
+  const OITO = () => [lido('Blend 90g'), lido('Queijo cheddar'), lido('Bacon')];
+  const alvo08 = (numero = 49, item = 0) => ({ pedidoId: 'a', numero, item, produto: 'Numero 08', doItem: null, parte: 1 });
+
+  it('as constantes da regra: 40% da ficha, a nota de 0,55 e 1 em 20', () => {
+    assert.equal(PARTE_DA_FICHA, 0.4);
+    assert.equal(NOTA_SEM_DUVIDA, 0.55);
+    assert.equal(AUDITORIA_UM_EM, 20);
+  });
+
+  it('um só pedido com o lanche: sozinho, com o MESMO corpo do "Certo" da B1', () => {
+    const d = lanche([comQuadro(etapa('comeco', 'Pão brioche')), ...OITO()], SOZINHO, { pecas: 2 });
+    const pedidos = [numerado('a', 49, [item('Coca-Cola'), item('Numero 08')])];
+    const r = treinoAutomatico(d, pedidos);
+    const passos = passosLidos(d.etapas, semRespostas(), v);
+    const kds = resultadoDoKds(v, pedidos, vistosDosPassos(passos, v), null);
+    const paoLido = paoPelasPecas(d.pecas, d.ingredientes.filter(ehPao));
+    const certo = respostasDoCerto(d.etapas, semRespostas(), passos, kds.alvo!, v, paoLido);
+    assert.deepEqual(r, {
+      decisao: 'sozinho',
+      pares: 1,
+      alvo: alvo08(49, 1),
+      conferencia: corpoPorPasso(d.etapas, certo.r, paoLido, 'Numero 08', {}, {}),
+    });
+    // o pão pela ficha do lanche (BA-7) e os três passos como o Farol leu
+    assert.deepEqual(r.decisao === 'sozinho' ? r.conferencia : null, {
+      produto: 'Numero 08',
+      etapas: [{ v: 'certo' }, { v: 'certo' }, { v: 'certo' }, { v: 'certo' }],
+      faltas: {},
+      aMais: {},
+    });
+  });
+
+  it('1 em 20, pelo lanche, fica para a pessoa (a auditoria), com o mesmo pedido e o mesmo corpo', () => {
+    const pedidos = [numerado('a', 49, [item('Numero 08')])];
+    const sozinho = treinoAutomatico(lanche(OITO(), SOZINHO), pedidos);
+    const auditoria = treinoAutomatico(lanche(OITO(), AUDITORIA), pedidos);
+    assert.equal(sozinho.decisao, 'sozinho');
+    assert.equal(auditoria.decisao, 'auditoria');
+    assert.deepEqual({ ...auditoria, decisao: 'sozinho' }, sozinho);
+    const n = ids.filter((x) => treinoAutomatico(lanche(OITO(), x), pedidos).decisao === 'auditoria').length;
+    assert.ok(n >= 8 && n <= 35, `${n} de 400 na auditoria`);
+  });
+
+  it('cabe sem bater: o Farol viu só parte da ficha (o "Certo" da B1 não acharia sozinho)', () => {
+    const d = lanche([lido('Blend 90g'), lido('Queijo cheddar')]);
+    const pedidos = [numerado('a', 49, [item('Numero 08')])];
+    assert.equal(resultadoDoKds(v, pedidos, vistosDosPassos(passosLidos(d.etapas, semRespostas(), v), v), null).paresQueBatem, 0);
+    const r = treinoAutomatico(d, pedidos);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { ...alvo08(), parte: 0.67 });
+  });
+
+  it('BA-10: dois lanches da mesma lista abertos são dois pares — nunca sozinho, também no mesmo pedido', () => {
+    const d = lanche([lido('Blend 90g'), lido('Queijo cheddar')]);
+    assert.deepEqual(treinoAutomatico(d, [numerado('a', 53, [item('Numero 10')]), numerado('b', 54, [item('Numero 01')])]), {
+      decisao: 'para_voce',
+      motivo: 'mais_de_um',
+      pares: 2,
+      numeros: [53, 54],
+      passo: null,
+      alvo: null,
+    });
+    assert.deepEqual(treinoAutomatico(d, [numerado('a', 53, [item('Numero 10'), item('Numero 01')])]), {
+      decisao: 'para_voce',
+      motivo: 'mais_de_um',
+      pares: 2,
+      numeros: [53],
+      passo: null,
+      alvo: null,
+    });
+    // o lanche "cheio" (Numero 08) também cabe no que o Numero 10 mostra: dois pares
+    const comOito = treinoAutomatico(d, [numerado('a', 53, [item('Numero 10')]), numerado('b', 54, [item('Numero 08')])]);
+    assert.equal(comOito.decisao === 'para_voce' ? comOito.motivo : null, 'mais_de_um');
+  });
+
+  it('o mesmo lanche duas vezes no mesmo pedido é um par só (o primeiro item); em dois pedidos, dois pares', () => {
+    const r = treinoAutomatico(lanche(OITO()), [numerado('a', 49, [item('Numero 08'), item('Coca-Cola'), item('Numero 08')])]);
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, alvo08(49, 0));
+    const dois = treinoAutomatico(lanche(OITO()), [numerado('a', 49, [item('Numero 08')]), numerado('b', 50, [item('Numero 08')])]);
+    assert.deepEqual(dois.decisao === 'para_voce' ? [dois.motivo, dois.pares, dois.numeros] : null, ['mais_de_um', 2, [49, 50]]);
+  });
+
+  it('o Número e o Trio são um lanche só: o TRIO 13 vai como o Numero 13 do TRIO 13', () => {
+    const d = lanche([lido('Cebola caramelizada'), lido('Molho barbecue')]);
+    const r = treinoAutomatico(d, [numerado('a', 7, [item('TRIO 13'), item('Numero 13')])]);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { pedidoId: 'a', numero: 7, item: 0, produto: 'Numero 13', doItem: 'TRIO 13', parte: 0.5 });
+    assert.equal(r.decisao === 'sozinho' ? r.conferencia.produto : null, 'Numero 13');
+  });
+
+  it('nada cabe: o que sobra da ficha, o lanche tirado do pedido, o "sem" do cliente, o item sem ficha e o nome fora das fichas', () => {
+    const nenhum = { decisao: 'para_voce', motivo: 'nenhum_cabe', pares: 0, numeros: [], passo: null, alvo: null };
+    assert.deepEqual(treinoAutomatico(lanche([lido('Alface')]), [numerado('a', 1, [item('Numero 08')])]), nenhum);
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 1, [item('Numero 08', [], { removido: true })])]), nenhum);
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 1, [item('Numero 08', [['remover', 'Sem bacon']])])]), nenhum);
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 1, [item('Coca-Cola')])]), nenhum);
+    assert.deepEqual(treinoAutomatico(lanche([...OITO(), lido('Picles')]), [numerado('a', 1, [item('Numero 08')])]), nenhum);
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), []), nenhum);
+    // o que o cliente pediu a mais entra na ficha do item
+    const comAlface = treinoAutomatico(lanche([...OITO(), lido('Alface')]), [numerado('a', 1, [item('Numero 08', [['adicionar', 'Alface']])])]);
+    assert.equal(comAlface.decisao, 'sozinho');
+  });
+
+  it('a parte da ficha: 40% vai (o limite exato), menos fica para a pessoa', () => {
+    // o Numero 13 com bacon a mais: 5 ingredientes que se veem
+    const pedidos = [numerado('a', 7, [item('Numero 13', [['adicionar', 'Bacon']])])];
+    const doisDeCinco = treinoAutomatico(lanche([lido('Cebola caramelizada'), lido('Molho barbecue')]), pedidos);
+    assert.equal(doisDeCinco.decisao, 'sozinho');
+    assert.equal(doisDeCinco.decisao === 'sozinho' ? doisDeCinco.alvo.parte : null, 0.4);
+    assert.deepEqual(treinoAutomatico(lanche([lido('Cebola caramelizada')]), pedidos), {
+      decisao: 'para_voce',
+      motivo: 'pouco_visto',
+      pares: 1,
+      numeros: [7],
+      passo: null,
+      alvo: { pedidoId: 'a', numero: 7, item: 0, produto: 'Numero 13', doItem: null, parte: 0.2 },
+    });
+  });
+
+  it('a parte decide sem arredondar: 17 de 43 (39,5%) fica para a pessoa, mesmo com o alvo guardando 0,40', () => {
+    // um lanche grande, só da base deste teste: 43 ingredientes que se veem
+    const nomes = Array.from({ length: 43 }, (_, i) => `Item ${String(i + 1).padStart(2, '0')}`);
+    const d = {
+      ...lanche(nomes.slice(0, 17).map((n) => lido(n))),
+      ingredientes: [...BASE.ingredientes, ...nomes],
+      lanchesDoIngrediente: { ...BASE.lanchesDoIngrediente, ...Object.fromEntries(nomes.map((n) => [n, fichas('Gigante')])) },
+      produtos: [...BASE.produtos, { id: 'gig', nome: 'Gigante' }],
+    };
+    assert.deepEqual(treinoAutomatico(d, [numerado('a', 9, [item('Gigante')])]), {
+      decisao: 'para_voce',
+      motivo: 'pouco_visto',
+      pares: 1,
+      numeros: [9],
+      passo: null,
+      alvo: { pedidoId: 'a', numero: 9, item: 0, produto: 'Gigante', doItem: null, parte: 0.4 },
+    });
+  });
+
+  it('a dúvida segura: a nota abaixo de 0,55 (o limite exato passa), o "?" da tela e o pão; o passo contado de 1', () => {
+    const pedidos = [numerado('a', 49, [item('Numero 08')])];
+    const queijoCom = (nota: number) => treinoAutomatico(lanche([lido('Blend 90g'), lido('Queijo cheddar', nota), lido('Bacon')]), pedidos);
+    assert.equal(queijoCom(0.55).decisao, 'sozinho');
+    assert.deepEqual(queijoCom(0.54), { decisao: 'para_voce', motivo: 'duvida', pares: 1, numeros: [49], passo: 2, alvo: alvo08() });
+    // a leitura entre dois nomes é o "?" da tela, com a nota alta
+    const entre = treinoAutomatico(lanche([lido('Blend 90g'), lido('Bacon'), lido('Queijo', 0.9, ['Queijo cheddar', 'Alface'])]), pedidos);
+    assert.deepEqual(entre.decisao === 'para_voce' ? [entre.motivo, entre.passo] : null, ['duvida', 3]);
+    // o pão lido num passo, com a nota no meio (a tela não põe "?"): segura
+    const paoCom = (nota: number) => treinoAutomatico(lanche([...OITO(), lido('Pão brioche', nota)]), pedidos);
+    assert.equal(paoCom(0.6).decisao, 'sozinho');
+    const pao53 = paoCom(0.53);
+    assert.deepEqual(pao53.decisao === 'para_voce' ? [pao53.motivo, pao53.passo] : null, ['duvida', 4]);
+  });
+
+  it('o passo sem leitura segura (o porquê: "um passo ficou sem leitura")', () => {
+    const r = treinoAutomatico(lanche([lido('Blend 90g'), lido(null), lido('Queijo cheddar'), lido('Bacon')]), [numerado('a', 49, [item('Numero 08')])]);
+    assert.deepEqual(r, { decisao: 'para_voce', motivo: 'sem_leitura', pares: 1, numeros: [49], passo: 2, alvo: alvo08() });
+  });
+
+  it('o "não é ingrediente" do juiz não segura, nem com a nota baixa: vai como "nada"', () => {
+    const r = treinoAutomatico(lanche([...OITO(), comQuadro(etapa('vazio', null, [], 0.2))]), [numerado('a', 49, [item('Numero 08')])]);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.conferencia.etapas[3] : null, { v: 'nada' });
+  });
+
+  it('sem ingrediente visto (só o pão, ou o que não se vê de cima): para a pessoa, como "não era um lanche?"', () => {
+    assert.deepEqual(treinoAutomatico(lanche([lido('Pão brioche'), lido('Sal')]), [numerado('a', 49, [item('Numero 08')])]), { decisao: 'sem_ingrediente' });
+    assert.deepEqual(treinoAutomatico(lanche([lido('Pão brioche')]), []), { decisao: 'sem_ingrediente' });
+  });
+
+  it('sem o vídeo pintado a regra não decide: o lanche que não é por passos, ou sem o recorte de nenhum passo', () => {
+    const semVideo = { decisao: 'para_voce', motivo: 'sem_video', pares: 0, numeros: [], passo: null, alvo: null };
+    const pedidos = [numerado('a', 49, [item('Numero 08')])];
+    assert.deepEqual(treinoAutomatico(lanche(OITO(), SOZINHO, { porPassos: false }), pedidos), semVideo);
+    const semRecorte = [etapa('passo', 'Blend 90g', ['Blend 90g'], 0.8), etapa('passo', 'Queijo cheddar', ['Queijo cheddar'], 0.8), etapa('passo', 'Bacon', ['Bacon'], 0.8)];
+    assert.deepEqual(treinoAutomatico(lanche([comQuadro(etapa('comeco', 'Pão brioche')), ...semRecorte]), pedidos), semVideo);
+    // um passo com o recorte basta
+    assert.equal(treinoAutomatico(lanche([comQuadro(semRecorte[0]!), ...semRecorte.slice(1)]), pedidos).decisao, 'sozinho');
+  });
+
+  it('só o começo (o pão), sem passo nenhum depois: sem ingrediente, não "sem vídeo" (27 da noite real de 16/12)', () => {
+    const pedidos = [numerado('a', 49, [item('Numero 08')])];
+    assert.deepEqual(treinoAutomatico(lanche([comQuadro(etapa('comeco', 'Pão brioche')), comQuadro(etapa('comeco', 'Pão brioche'))]), pedidos), {
+      decisao: 'sem_ingrediente',
+    });
+    assert.deepEqual(treinoAutomatico(lanche([etapa('comeco', null), etapa('saiu', null), etapa('fechou', null)]), pedidos), { decisao: 'sem_ingrediente' });
+  });
+
+  it('o combo pela composição da base: o "Dois 08" leva o Numero 08 — o alvo é o item do pedido, com o combo', () => {
+    const combos = [{ id: 'dois08', nome: 'Dois 08 + Batata', leva: ['Numero 08', 'Batata'] }];
+    const pedidos = [numerado('a', 49, [item('Coca-Cola'), item('Dois 08 + Batata', [['adicionar', 'Coca-Cola']])])];
+    const r = treinoAutomatico(lanche(OITO(), SOZINHO, { combos }), pedidos);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { ...alvo08(49, 1), doItem: 'Dois 08 + Batata' });
+    assert.equal(r.decisao === 'sozinho' ? r.conferencia.produto : null, 'Numero 08');
+    // pelo id do produto também (o nome no KDS pode ser outro)
+    const peloId = treinoAutomatico(lanche(OITO(), SOZINHO, { combos }), [numerado('a', 49, [item('Combo do dia', [], { produtoId: 'dois08' })])]);
+    assert.deepEqual(peloId.decisao === 'sozinho' ? peloId.alvo : null, { ...alvo08(49, 0), doItem: 'Combo do dia' });
+  });
+
+  it('o combo pelas opções escolhidas: "Numero 08 - Bacon duplo" é o Numero 08; o adicional do combo vale para ele', () => {
+    const combo = item('Combo Familia', [['adicionar', 'Numero 08 - Bacon duplo'], ['adicionar', 'Coca-Cola'], ['adicionar', 'Alface']]);
+    const r = treinoAutomatico(lanche([...OITO(), lido('Alface')]), [numerado('a', 53, [item('Coca-Cola'), combo])]);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { ...alvo08(53, 1), doItem: 'Combo Familia', parte: 1 });
+  });
+
+  it('o combo com dois sanduíches são dois lanches do pedido: o que cabe nos dois nunca vai sozinho', () => {
+    const d = lanche([lido('Blend 90g'), lido('Queijo cheddar')]);
+    const combo = item('To Com Visita', [['adicionar', 'Numero 08 - Picanha'], ['adicionar', 'Numero 10 - Duplo']]);
+    assert.deepEqual(treinoAutomatico(d, [numerado('a', 19, [combo])]), {
+      decisao: 'para_voce',
+      motivo: 'mais_de_um',
+      pares: 2,
+      numeros: [19],
+      passo: null,
+      alvo: null,
+    });
+  });
+
+  it('no combo, só a opção ESCOLHIDA vira sanduíche: o "tirar" com o nome de um lanche não é um lanche a mais', () => {
+    const combo = item('To Com Visita', [['adicionar', 'Numero 08 - Picanha'], ['remover', 'Numero 10 - Duplo']]);
+    const r = treinoAutomatico(lanche([lido('Blend 90g'), lido('Queijo cheddar')]), [numerado('a', 19, [combo])]);
+    assert.equal(r.decisao, 'sozinho');
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { ...alvo08(19, 0), doItem: 'To Com Visita', parte: 0.67 });
+  });
+
+  it('no combo, a opção que virou sanduíche não vale como adicional do outro: o Bacon do combo é um lanche, não bacon a mais', () => {
+    // só nesta base o "Bacon" é também um produto, com ficha (uma porção): a escolha dele vira um sanduíche do combo
+    const d = {
+      ...lanche([lido('Cebola caramelizada'), lido('Molho barbecue')]),
+      produtos: [...BASE.produtos, { id: 'pbac', nome: 'Bacon' }],
+      lanchesDoIngrediente: { ...BASE.lanchesDoIngrediente, Bacon: fichas('Numero 08', 'Bacon') },
+    };
+    const combo = item('Combo Familia', [['adicionar', 'Numero 13'], ['adicionar', 'Bacon']]);
+    const r = treinoAutomatico(d, [numerado('a', 7, [combo])]);
+    assert.equal(r.decisao, 'sozinho');
+    // o Numero 13 com os 4 da ficha dele (o bacon a mais daria 5, e a parte 0,4)
+    assert.deepEqual(r.decisao === 'sozinho' ? r.alvo : null, { pedidoId: 'a', numero: 7, item: 0, produto: 'Numero 13', doItem: 'Combo Familia', parte: 0.5 });
+  });
+
+  it('o item que não se sabe qual lanche é segura o "sozinho" (o "qualquer um" da prova), com os números dos dois', () => {
+    const misterio = numerado('b', 50, [item('Combo misterioso', [['adicionar', 'Batata média']])]);
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 49, [item('Numero 08')]), misterio]), {
+      decisao: 'para_voce',
+      motivo: 'item_sem_ficha',
+      pares: 1,
+      numeros: [49, 50],
+      passo: null,
+      alvo: alvo08(49),
+    });
+    // nada cabe, e o item desconhecido pode ser ele: não é "nenhum cabe"
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), [misterio]), {
+      decisao: 'para_voce',
+      motivo: 'item_sem_ficha',
+      pares: 0,
+      numeros: [50],
+      passo: null,
+      alvo: null,
+    });
+    // dois pares: "mais de um", com ou sem o desconhecido
+    const dois = treinoAutomatico(lanche(OITO()), [numerado('a', 49, [item('Numero 08')]), numerado('c', 51, [item('Numero 08')]), misterio]);
+    assert.deepEqual(dois.decisao === 'para_voce' ? [dois.motivo, dois.numeros] : null, ['mais_de_um', [49, 51]]);
+  });
+
+  it('não seguram: o item tirado do pedido, a lata que não passa pela cozinha (pelo nome ou pelo id)', () => {
+    const certo = [numerado('a', 49, [item('Numero 08')])];
+    const tirado = numerado('b', 50, [item('Combo misterioso', [], { removido: true })]);
+    assert.equal(treinoAutomatico(lanche(OITO()), [...certo, tirado]).decisao, 'sozinho');
+    const lata = numerado('b', 50, [item('Lata 350', [], { produtoId: 'lata' })]);
+    const fora = [{ id: 'lata', nome: 'Refrigerante lata' }];
+    assert.equal(treinoAutomatico(lanche(OITO(), SOZINHO, { foraDaCozinha: fora }), [...certo, lata]).decisao, 'sozinho');
+    // sem a base dizer, a lata é um item desconhecido: segura
+    const semDizer = treinoAutomatico(lanche(OITO(), SOZINHO, { foraDaCozinha: [] }), [...certo, numerado('b', 50, [item('Coca-Cola')])]);
+    assert.equal(semDizer.decisao === 'para_voce' ? semDizer.motivo : null, 'item_sem_ficha');
+  });
+
+  it('filaDoTreino: o item ligado pelo nome fica; o combo vira um item por sanduíche, com o índice do pedido', () => {
+    const r = filaDoTreino(
+      v,
+      [numerado('a', 7, [item('Numero 13'), item('Combo', [['adicionar', 'Numero 10 - Duplo'], ['adicionar', 'Numero 01']]), item('Sem nome')])],
+      [],
+    );
+    assert.deepEqual(
+      r.pedidos[0]!.itens.map((i) => [i.descricao, i.origem, i.doCombo]),
+      [
+        ['Numero 13', 0, null],
+        ['Numero 10', 1, 'Combo'],
+        ['Numero 01', 1, 'Combo'],
+      ],
+    );
+    assert.deepEqual(r.incertos, [{ id: 'a', numero: 7 }]);
   });
 });

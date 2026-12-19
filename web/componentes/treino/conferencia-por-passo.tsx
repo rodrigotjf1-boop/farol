@@ -34,7 +34,7 @@ import { plural } from '@/componentes/formatos';
 import { Botao } from '@/componentes/ui/botao';
 import { AJUDA, ROTULO } from '@/componentes/ui/campo';
 import { Chip, type Tom } from '@/componentes/ui/pecas';
-import { treinoApi, type ConferenciaDoLanche, type ConferenciaPorEtapa, type EtapaDoLanche, type RespostaDaEtapa } from '@/lib/api';
+import { treinoApi, type ConferenciaDoLanche, type EtapaDoLanche, type RespostaDaEtapa } from '@/lib/api';
 
 const chave = chaveDoIngrediente;
 
@@ -43,16 +43,19 @@ import {
   certezaDa,
   comecos,
   conferiveis,
+  corpoPorPasso,
   ehPao,
   faltamPorPasso,
   NOTA_ALTA,
   NOTA_MEDIA,
+  paoDaResposta,
+  paoPelasPecas,
   semRespostas,
   type Certeza,
   type RespostaDoPasso,
   type RespostasPorPasso,
 } from './passos-puros';
-export { certezaDa, comecos, conferiveis, ehPao, faltamPorPasso, NOTA_ALTA, NOTA_MEDIA, semRespostas };
+export { certezaDa, comecos, conferiveis, corpoPorPasso, ehPao, faltamPorPasso, NOTA_ALTA, NOTA_MEDIA, paoPelasPecas, semRespostas };
 export type { Certeza, RespostaDoPasso, RespostasPorPasso };
 const CERTEZA: Record<Certeza, [Tom, string]> = {
   alta: ['ok', 'certeza alta'],
@@ -60,19 +63,6 @@ const CERTEZA: Record<Certeza, [Tom, string]> = {
   baixa: ['atencao', 'pouca certeza'],
   sem: ['atencao', 'sem leitura'],
 };
-
-/**
- * O pão pelas peças (o protótipo): 3 peças é o pão de dois cortes — o único com a fatia do meio —, quando a loja tem um
- * pão com esse nome; com outro número de peças, o Farol não diz (por cima, ele ainda não separa o de 1 corte do
- * brioche) e pergunta.
- */
-export function paoPelasPecas(pecas: number | null, paes: string[]): string | null {
-  if (pecas !== 3) return null;
-  // pelo nome sem acento e sem maiúscula (a chave do ingrediente põe no singular: "dois" vira "doi")
-  const simples = (n: string) => n.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  const doisCortes = paes.filter((n) => /\b(dois|2) cortes?\b/.test(simples(n)));
-  return doisCortes.length === 1 ? doisCortes[0]! : null;
-}
 
 /** O que já foi respondido volta (conferir de novo): a resposta guardada é a por etapa. */
 export function respostasGuardadas(etapas: EtapaDoLanche[], ja: ConferenciaDoLanche | null, paoLido: string | null): RespostasPorPasso {
@@ -93,44 +83,10 @@ export function respostasGuardadas(etapas: EtapaDoLanche[], ja: ConferenciaDoLan
   return r;
 }
 
-/** O pão que a resposta diz: o lido (pelas peças) confirmado, ou o que a pessoa escolheu. */
-const paoDaResposta = (r: RespostasPorPasso, paoLido: string | null): string | null =>
-  r.pao.v === 'certo' ? paoLido : r.pao.v === 'outro' ? r.pao.nome.trim() || null : null;
-
 /** O nome que o passo ensina: o lido ("certo"), ou o que a pessoa disse ("outro"). */
 export const nomeDoPasso = (e: EtapaDoLanche, x: RespostaDoPasso | undefined): string | null =>
   x?.v === 'certo' ? e.leu : x?.v === 'outro' ? x.nome.trim() || null : null;
 
-/**
- * A conferência POR ETAPA que vai para a API: cada começo (a janela de cada peça) ensina o pão; cada passo, o nome — o
- * "certo" só onde a leitura disse um nome só (senão vai como "outro", com o nome lido); "não era ingrediente" é `nada`.
- */
-export function corpoPorPasso(
-  etapas: EtapaDoLanche[],
-  r: RespostasPorPasso,
-  paoLido: string | null,
-  produto: string | null,
-  faltas: ConferenciaPorEtapa['faltas'],
-  aMais: ConferenciaPorEtapa['aMais'],
-): ConferenciaPorEtapa {
-  const respostas: RespostaDaEtapa[] = etapas.map(() => null);
-  const pao = paoDaResposta(r, paoLido);
-  if (pao) {
-    for (const i of comecos(etapas)) {
-      const e = etapas[i]!;
-      respostas[i] = e.candidatos.length === 1 && chave(e.candidatos[0]!) === chave(pao) ? { v: 'certo' } : { v: 'outro', nome: pao };
-    }
-  }
-  for (const i of conferiveis(etapas)) {
-    const e = etapas[i]!;
-    const x = r.passos[i];
-    if (!x?.v) continue;
-    if (x.v === 'nada') respostas[i] = { v: 'nada' };
-    else if (x.v === 'certo') respostas[i] = e.candidatos.length === 1 ? { v: 'certo' } : e.leu ? { v: 'outro', nome: e.leu } : null;
-    else if (x.nome.trim()) respostas[i] = { v: 'outro', nome: x.nome.trim() };
-  }
-  return { produto, etapas: respostas, faltas, aMais };
-}
 
 /** O que a resposta diz que foi visto (a conta da ficha): o pão e cada nome dos passos, com as vezes da leitura. */
 export function vistosPorPasso(etapas: EtapaDoLanche[], r: RespostasPorPasso, paoLido: string | null): Map<string, { nome: string; vezes: number }> {

@@ -1916,6 +1916,70 @@ export type LancheNaFila = {
   porPassos: boolean;
   /** Quantas metades do pão a leitura achou (o pão pelas peças). Nulo = a leitura não disse. */
   pecas: number | null;
+  /** B3: o que o treino automático decidiu. Nulo = desligado quando o lanche chegou; ausente na API de antes da B3. */
+  peloFarol?: PeloFarol | null;
+  /** B3: o porquê guardado com a marca. Ausente na API de antes da B3. */
+  peloFarolDetalhe?: DetalheDoFarol | null;
+};
+
+/**
+ * Como o lanche passou pelo treino automático (B3, migration 067): `sozinho` = o Farol confirmou; `revisto` = confirmado
+ * sozinho e conferido de novo; `auditoria` = passou na regra e é o 1 em 20 da pessoa; `para_voce` = a regra não confirmou
+ * (o porquê no detalhe); `sem_ingrediente` = nenhum ingrediente visto; `sem_fila` = a amostra da noite sem a fila;
+ * `fora_da_amostra` = sem a fila, além da amostra (saiu sem conferir).
+ */
+export type PeloFarol = 'sozinho' | 'revisto' | 'auditoria' | 'para_voce' | 'sem_ingrediente' | 'sem_fila' | 'fora_da_amostra';
+
+/** O lanche que a regra achou: o pedido, o item no KDS, o lanche, o item do pedido quando é outro (o combo) e a parte da ficha vista. */
+export type AlvoDoFarol = { pedidoId: string; numero: number | null; item: number; produto: string; doItem: string | null; parte: number };
+
+/** O porquê guardado com a marca do treino automático (`api/src/treino-automatico.ts`, `detalheDaMarca`). */
+export type DetalheDoFarol = {
+  em?: string;
+  motivo?: 'sem_video' | 'nenhum_cabe' | 'mais_de_um' | 'item_sem_ficha' | 'sem_leitura' | 'duvida' | 'pouco_visto';
+  pares?: number;
+  /** Os números dos pedidos ("dois pedidos batem: 53 e 54"); no item sem ficha, também o do pedido com ele. */
+  numeros?: Array<number | null>;
+  /** O passo da dúvida ou sem leitura, contado de 1 como a gaveta. */
+  passo?: number | null;
+  alvo?: AlvoDoFarol | null;
+  /** A conferência que a regra montou não passou na leitura da conferência: ficou para a pessoa. */
+  problema?: string;
+  /** Saiu sem conferir depois de esperar demais (B3-8). */
+  saiuEm?: string;
+};
+
+/** O cartão do treino automático (B3): ligado ou não, quem mudou, o pacote da loja, a última noite e os números da regra. */
+export type TreinoAutomatico = {
+  ligado: boolean;
+  mudouEm: string | null;
+  mudouPor: string | null;
+  /** O computador da loja já perguntou quantos lanches mandar: o pacote novo chegou. Sem isto, não liga. */
+  lojaPerguntou: boolean;
+  /** Quem liga e desliga é a diretoria (B3-9). */
+  podeLigar: boolean;
+  /** A última noite com o treino automático. Nulo = nenhuma ainda. */
+  noite: NoiteDoTreino | null;
+  regra: { parteDaFicha: number; notaSemDuvida: number; auditoriaUmEm: number; amostraSemFila: number; diasParaConferir: number; porNoite: number };
+};
+
+/** O resumo de uma noite com o treino automático (a noite vira às 6 h no relógio da loja). */
+export type NoiteDoTreino = {
+  /** A data da noite, `AAAA-MM-DD`. */
+  noite: string;
+  lidos: number;
+  /** Confirmados sozinhos, também os que alguém conferiu de novo. */
+  sozinhos: number;
+  /** Para a pessoa: os que a regra não confirmou, o 1 em 20 e a amostra sem a fila. */
+  paraVoce: number;
+  auditoria: number;
+  semIngrediente: number;
+  /** Sem a fila, além da amostra: saíram sem conferir. */
+  semConferir: number;
+  /** Algum lanche da noite chegou sem a fila valendo. */
+  semFila: boolean;
+  /** Ainda esperando alguém conferir. */
+  esperando: number;
 };
 
 /**
@@ -1945,6 +2009,10 @@ export type GravacaoDeTreino = {
   eramLanche: number;
   pulados: number;
   acertou: number;
+  /** B3: dos conferidos, os confirmados sozinhos pelo Farol (fora de `eramLanche` e `acertou`). Ausente na API de antes da B3. */
+  sozinhos?: number;
+  /** B3: dos pulados, os que o treino automático tirou sem conferir (sem a fila, além da amostra; ou esperou demais). */
+  tirados?: number;
 };
 
 /** As regras da gravação nova — as mesmas que a API confere. */
@@ -1996,7 +2064,15 @@ export type TreinoDaLoja = {
   rever?: LancheParaRever[];
   /** Sobre TODOS os conferidos (a lista traz os mais novos). `eramLanche`: os conferidos com produto — o lanche certo
    * se conta entre eles; os outros ("não era um lanche", "não dá para saber") ficam à parte. */
-  contas: { conferidos: number; eramLanche: number; acertou: number };
+  contas: {
+    conferidos: number;
+    eramLanche: number;
+    acertou: number;
+    /** B3-6: os confirmados sozinhos ficam FORA das três contas acima; aqui, quantos são. Ausente na API de antes da B3. */
+    sozinhos?: number;
+    /** B3: dos `conferidos`, os que o Farol tinha confirmado sozinho e alguém conferiu de novo (contam no placar). */
+    revistos?: number;
+  };
   /** Por ingrediente, nos conferidos: em quantos estava, e em quantos a leitura o reconheceu antes da conferência. */
   aprendizado: Record<string, { presente: number; reconheceu: number }>;
   /** B2: o mesmo, só nos últimos `bancada.janela` lanches conferidos com cada ingrediente. Ausente na API de antes da B2. */
@@ -2080,6 +2156,13 @@ export const treinoApi = {
     }),
 
   pular: (id: string) => pedir<{ pulado: true }>(`/treino/lanches/${id}/pular`, { method: 'POST' }),
+
+  /** O cartão do treino automático (B3). */
+  automatico: (lojaId: string) => pedir<TreinoAutomatico>(`/lojas/${lojaId}/treino/automatico`),
+
+  /** Liga ou desliga o treino automático (só a diretoria; ligar pede o pacote novo na loja — 409 `loja_sem_pacote`). */
+  ligarAutomatico: (lojaId: string, ligado: boolean) =>
+    pedir<{ ligado: boolean }>(`/lojas/${lojaId}/treino/automatico`, { method: 'PUT', body: JSON.stringify({ ligado }) }),
 
   /** A gravação de treino nova (quem configura): `inicio` e `fim` com o fuso escrito, no relógio da loja. */
   criarGravacao: (lojaId: string, nova: { pontoId: string; de: 'gravador' | 'programada'; inicio: string; fim: string }) =>
