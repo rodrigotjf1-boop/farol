@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "description": "O sistema da loja (o PDV, o ERP) envia as fichas técnicas do cardápio e consulta o que o Farol tem dele. A credencial é o código de acesso que a diretoria cria no console, para uma loja; ele não abre câmeras, alertas, análises nem outra loja.",
     "x-dms-produto": "farol",
-    "x-dms-pacote": "0.7.2"
+    "x-dms-pacote": "0.13.0"
   },
   "servers": [
     {
