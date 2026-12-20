@@ -43,6 +43,8 @@ COPY database ./database
 # banco a cada subida. Modelo novo = arquivo novo + deploy, sem migration.
 COPY catalogo ./catalogo
 
+# O npm que vem na base só serve para montar: na imagem que vai para o ar ele é peça a mais, sem uso.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 # Não roda como root. O usuário 'node' (uid 1000) já vem na imagem oficial.
 USER node
 EXPOSE 3000
