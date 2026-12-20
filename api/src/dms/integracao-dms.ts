@@ -10,7 +10,7 @@
 import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify as conferirAssinatura, type JsonWebKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
 
-export const VERSAO_PACOTE = '0.7.2';
+export const VERSAO_PACOTE = '0.13.0';
 
 const DIA_MS = 86_400_000;
 
@@ -18,7 +18,7 @@ const DIA_MS = 86_400_000;
 // 1. Produtos e classes (Padrão §1)
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const PRODUTOS = ['regem', 'regemcast', 'liame', 'farol', 'gogem', 'regemboard', 'orzuni', 'muraljob'] as const;
+export const PRODUTOS = ['regem', 'regemcast', 'liame', 'farol', 'gogem', 'regemboard', 'orzuni', 'muraljob', 'graph', 'pulso'] as const;
 export type Produto = (typeof PRODUTOS)[number];
 
 export function ehProduto(v: unknown): v is Produto {
@@ -503,10 +503,11 @@ export function conferirAviso(
 /**
  * O destino de um aviso está dentro da lista aprovada do aplicativo? Só HTTPS, na porta padrão, sem usuário e senha,
  * sem pergunta (`?`) nem fragmento, mesma origem de uma base da lista e o caminho = o caminho da base + UM trecho
- * (o id da ligação no aplicativo). Comparado com `new URL()`, nunca pelo começo do texto (LIC-119).
+ * (o id da ligação no aplicativo), de até 64 caracteres, e o endereço inteiro até 500 (os tetos do Regem, que guarda o
+ * endereço numa coluna de 500; 0.9.0). Comparado com `new URL()`, nunca pelo começo do texto (LIC-119).
  */
 export function destinoAvisoPermitido(endereco: unknown, bases: readonly string[]): boolean {
-  if (typeof endereco !== 'string' || endereco.length > 2048) return false;
+  if (typeof endereco !== 'string' || endereco.length > TETO_DO_ENDERECO_DE_AVISO) return false;
   let u: URL;
   try {
     u = new URL(endereco);
@@ -525,9 +526,36 @@ export function destinoAvisoPermitido(endereco: unknown, bases: readonly string[
     const caminhoBase = b.pathname.endsWith('/') ? b.pathname : b.pathname + '/';
     if (!u.pathname.startsWith(caminhoBase)) continue;
     const resto = u.pathname.slice(caminhoBase.length);
-    if (/^[A-Za-z0-9_-]{1,128}$/.test(resto)) return true;
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(resto)) return true;
   }
   return false;
+}
+
+/** O endereço inteiro do aviso, no máximo (o do Regem). */
+export const TETO_DO_ENDERECO_DE_AVISO = 500;
+
+/**
+ * A base de aviso que se aprova para um aplicativo de parceiro (F4-11, 24/10/2026): https na porta padrão, um nome (não
+ * um IP), sem usuário e senha, sem pergunta nem fragmento, com o caminho terminado em barra (o aviso vai para a base +
+ * UM trecho), até 300 caracteres. Nulo = serve. `producao`: recusa também `localhost`.
+ */
+export function problemaDaBaseDeAviso(base: unknown, o: { producao: boolean }): string | null {
+  if (typeof base !== 'string' || !base.length || base.length > 300) return 'precisa ser um endereço de até 300 caracteres';
+  let u: URL;
+  try {
+    u = new URL(base);
+  } catch {
+    return 'não é um endereço';
+  }
+  if (u.protocol !== 'https:') return 'precisa ser https';
+  if (u.port !== '') return 'precisa usar a porta padrão do https (443)';
+  if (u.username || u.password) return 'não pode ter usuário e senha';
+  if (u.search || u.hash) return 'não pode ter ? nem #';
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host)) return 'precisa ser um nome, não um IP';
+  if (o.producao && (host === 'localhost' || host.endsWith('.localhost'))) return 'não pode ser localhost';
+  if (!u.pathname.endsWith('/')) return 'o caminho termina em barra (o aviso vai para a base + o id da ligação)';
+  return null;
 }
 
 function ipv4ParaNumero(ip: string): number {
@@ -995,6 +1023,8 @@ export type PedidoPorta = {
   /** A chave de idempotência (obrigatória em toda escrita, Padrão §6). Com ela, a escrita também se repete. */
   idempotencia?: string;
   consulta?: Readonly<Record<string, string | number | undefined>>;
+  /** Quem pediu de verdade e o rastro (seção 12): vão nos cabeçalhos `DMS-Ator` e `traceparent`. */
+  quemPediu?: QuemPediu;
 };
 
 export type RespostaPorta = {
@@ -1066,7 +1096,7 @@ export class ClienteIntegracao {
     for (;;) {
       tentativa += 1;
       const token = await this.dmsId.token(this.recurso, this.permissoes);
-      const cabecalhos: Record<string, string> = { authorization: `Bearer ${token}`, accept: 'application/json' };
+      const cabecalhos: Record<string, string> = { ...cabecalhosDeQuemPediu(p.quemPediu ?? {}), authorization: `Bearer ${token}`, accept: 'application/json' };
       if (this.ligacao) cabecalhos[CABECALHO_LIGACAO] = this.ligacao;
       if (p.idempotencia) cabecalhos['idempotency-key'] = p.idempotencia;
       if (p.corpo !== undefined) cabecalhos['content-type'] = 'application/json';
@@ -1122,6 +1152,421 @@ export class ClienteIntegracao {
       cursor = proximo;
     }
     throw new ErroPorta(200, 'paginas-demais');
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 8c. O cliente pronto de uma porta MCP do Padrão: a ferramenta, o token, a ligação e cada erro no seu tipo (Padrão §6
+//     e §14; 0.10.0, 05/11/2026 — primeiro uso: o Regem chamando a porta do Orzuni)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A geração da especificação MCP do Padrão (§6): sem estado, cada chamada é um POST com um pedido JSON-RPC. */
+export const VERSAO_MCP = '2026-07-28';
+
+/**
+ * Monta a `chaveIdempotencia` de uma ferramenta que grava (8 a 100 caracteres, Padrão §6). Sem partes: uma chave nova
+ * — guarde-a e use a MESMA ao repetir a operação. Com partes: a mesma operação de negócio dá sempre a mesma chave, até
+ * depois de reiniciar o processo; ponha nas partes tudo o que distingue a operação (o produto, o valor, a versão),
+ * porque a mesma chave com outro pedido é recusada pela porta (`chave-reutilizada`).
+ */
+export function montarChaveIdempotencia(...partes: readonly (string | number)[]): string {
+  if (partes.length === 0) return randomUUID();
+  return `dms_${createHash('sha256').update(jsonCanonico(partes), 'utf8').digest('hex').slice(0, 48)}`;
+}
+
+/**
+ * As permissões que faltam, lidas do `WWW-Authenticate` de um 403 da porta MCP (`error="insufficient_scope"`,
+ * `scope="a b"`: TODAS de uma vez, Padrão §6). Vazio quando o cabeçalho não diz.
+ */
+export function permissoesQueFaltam(cabecalho: string | null): string[] {
+  if (!cabecalho || !cabecalho.includes('error="insufficient_scope"')) return [];
+  const inicio = cabecalho.indexOf('scope="');
+  if (inicio < 0) return [];
+  const fim = cabecalho.indexOf('"', inicio + 7);
+  if (fim < 0) return [];
+  return cabecalho
+    .slice(inicio + 7, fim)
+    .split(' ')
+    .filter((p) => p !== '');
+}
+
+/**
+ * O tipo de cada falha, para quem chama decidir sem ler mensagem:
+ * - `ferramenta`: a ferramenta recusou (`isError`); `frase` é o texto em pt-BR que a tela mostraria;
+ * - `protocolo`: erro JSON-RPC, ou outro 4xx (cabeçalho que não bate com o corpo, versão que a porta não fala);
+ * - `token`: 401 mesmo depois de pedir outro token ao DMS ID;
+ * - `ligacao`: 401 `ligacao-invalida` — a loja desfez a ligação, outro token não ajuda (só ela liga de novo);
+ * - `permissao`: 403 sem a permissão (`faltando` traz todas), ou a ferramenta não existe para esta credencial (a porta
+ *   nem lista o que a credencial não pode usar, Padrão §6);
+ * - `recusada`: outro 403 (`conta-bloqueada`, `ligacao-suspensa`, `chave-suspensa`, em `problema`);
+ * - `limite`: 429 depois das tentativas (`retryAfter`);
+ * - `indisponivel`: 502, 503 (inclusive `integracao-parada`) ou 504 depois das tentativas;
+ * - `sem-resposta`: queda ou tempo esgotado depois das tentativas;
+ * - `resposta-invalida`: 2xx que não é a resposta JSON-RPC desta chamada.
+ */
+export type TipoErroMcp =
+  | 'ferramenta'
+  | 'protocolo'
+  | 'token'
+  | 'ligacao'
+  | 'permissao'
+  | 'recusada'
+  | 'limite'
+  | 'indisponivel'
+  | 'sem-resposta'
+  | 'resposta-invalida';
+
+/** Uma chamada MCP que não deu certo. Nunca leva o token, o segredo da ligação nem os argumentos. */
+export class ErroMcp extends Error {
+  readonly tipo: TipoErroMcp;
+  /** A ferramenta chamada (`tools/list` no `listar`). */
+  readonly ferramenta: string;
+  readonly status: number;
+  /** O nome do problema do Padrão (`problem+json`) ou o motivo local (`cursor-repetido`, `chave-idempotencia-invalida`). */
+  readonly problema: string;
+  /** O código do erro JSON-RPC, quando veio um. */
+  readonly codigo: number | null;
+  /** No 403 de permissão: todas as que faltam (do `WWW-Authenticate`). */
+  readonly faltando: string[];
+  readonly retryAfter: string | null;
+  readonly wwwAuthenticate: string | null;
+  /** No `ferramenta`: o texto da recusa (até 300 caracteres). */
+  readonly frase: string;
+  /**
+   * No `ferramenta` (0.10.1): o que a recusa trouxe de estruturado — o `structuredContent` (ou, sem ele, o texto que é
+   * JSON), onde o produto põe o código da regra e se pode repetir (o Orzuni: `codigo`, `pode_repetir`, `situacao`).
+   * `null` quando não veio. Nunca entra na mensagem do erro (pode ter dado da loja).
+   */
+  readonly dados: unknown;
+  /** Repetir mais tarde com os MESMOS argumentos (a mesma `chaveIdempotencia`) não faz mal. */
+  readonly podeRepetir: boolean;
+  readonly tentativas: number;
+
+  constructor(o: {
+    tipo: TipoErroMcp;
+    ferramenta: string;
+    status?: number;
+    problema?: string;
+    codigo?: number | null;
+    faltando?: readonly string[];
+    retryAfter?: string | null;
+    wwwAuthenticate?: string | null;
+    frase?: string;
+    dados?: unknown;
+    podeRepetir?: boolean;
+    tentativas?: number;
+  }) {
+    const detalhe = o.frase ? `: ${o.frase}` : o.problema ? ` (${o.problema})` : o.codigo !== undefined && o.codigo !== null ? ` (código ${o.codigo})` : '';
+    super(`${o.ferramenta}: ${o.tipo}${o.status ? ` ${o.status}` : ''}${detalhe}`);
+    this.name = 'ErroMcp';
+    this.tipo = o.tipo;
+    this.ferramenta = o.ferramenta;
+    this.status = o.status ?? 0;
+    this.problema = o.problema ?? '';
+    this.codigo = o.codigo ?? null;
+    this.faltando = [...(o.faltando ?? [])];
+    this.retryAfter = o.retryAfter ?? null;
+    this.wwwAuthenticate = o.wwwAuthenticate ?? null;
+    this.frase = o.frase ?? '';
+    this.dados = o.dados === undefined ? null : o.dados;
+    this.podeRepetir = o.podeRepetir ?? false;
+    this.tentativas = o.tentativas ?? 0;
+  }
+}
+
+export type OpcoesClienteMcp = {
+  /** O endereço da porta MCP (`https://api.orzuni.com/v1/mcp`). */
+  endereco: string;
+  /** O destino do token: o recurso do produto no DMS ID (na porta MCP, o mesmo endereço da porta). */
+  recurso: string;
+  /** As permissões que o token pede (a porta ainda confere a da ligação: vale a menor das duas). */
+  permissoes: readonly string[];
+  dmsId: ClienteDmsId;
+  /** O segredo da ligação da loja, no cabeçalho `DMS-Ligacao`. Sem ele, a chamada vai só com o token. */
+  ligacao?: string;
+  /** Quem chama, no `clientInfo` do pedido (padrão: `dms` e a versão do pacote). */
+  cliente?: { nome: string; versao: string };
+  buscar?: typeof fetch;
+  /** Quantas tentativas ao todo, a primeira inclusive (padrão 4). */
+  tentativas?: number;
+  recuo?: Partial<RecuoDaRepeticao>;
+  tempoLimiteMs?: number;
+  /** Teto de páginas do `listar` (padrão 50). */
+  maxPaginas?: number;
+  esperar?: (ms: number) => Promise<void>;
+  sorteio?: () => number;
+  relogio?: () => number;
+};
+
+/** Uma ferramenta da porta, como o `tools/list` devolve. */
+export type FerramentaMcp = {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: unknown;
+  outputSchema?: unknown;
+  annotations?: unknown;
+};
+
+export type OpcoesChamadaMcp = {
+  /**
+   * A ferramenta só lê: repete sozinha na queda, no limite e no produto fora. A que grava repete só com uma
+   * `chaveIdempotencia` válida nos argumentos (Padrão §6), e a repetição leva a MESMA chave.
+   */
+  leitura?: boolean;
+  /** Quem pediu de verdade e o rastro (seção 12): vão no `_meta` da chamada. */
+  quemPediu?: QuemPediu;
+};
+
+/** As mensagens JSON-RPC de uma resposta em fluxo (`text/event-stream`): uma por evento com `data:`. */
+function mensagensDoFluxo(texto: string): unknown[] {
+  const saida: unknown[] = [];
+  let dados: string[] = [];
+  const fecharEvento = () => {
+    if (dados.length === 0) return;
+    try {
+      saida.push(JSON.parse(dados.join('\n')) as unknown);
+    } catch {
+      // Evento que não é JSON (comentário, ping): não é a resposta.
+    }
+    dados = [];
+  };
+  for (const cru of texto.split('\n')) {
+    const linha = cru.endsWith('\r') ? cru.slice(0, -1) : cru;
+    if (linha === '') fecharEvento();
+    else if (linha.startsWith('data:')) dados.push(linha.slice(linha.startsWith('data: ') ? 6 : 5));
+  }
+  fecharEvento();
+  return saida;
+}
+
+/**
+ * O resultado lido de uma ferramenta: o `structuredContent` quando vem (Padrão §6: esquema de saída declarado); senão,
+ * o único conteúdo de texto, quando ele é um objeto ou uma lista em JSON (a porta que ainda manda o resultado só como
+ * texto, como o Orzuni de 04/11/2026); senão, `null` (a ferramenta não devolveu dado).
+ */
+function dadosDoResultado(result: Record<string, unknown>): unknown {
+  if (result.structuredContent !== undefined) return result.structuredContent;
+  const conteudo = result.content;
+  if (!Array.isArray(conteudo) || conteudo.length !== 1) return null;
+  const unico = conteudo[0] as { type?: unknown; text?: unknown } | null;
+  if (!unico || unico.type !== 'text' || typeof unico.text !== 'string') return null;
+  const texto = unico.text.trim();
+  // Só objeto ou lista: começando por `{` ou `[`, o que o JSON lê é sempre um dos dois.
+  if (!texto.startsWith('{') && !texto.startsWith('[')) return null;
+  try {
+    return JSON.parse(texto) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** O texto da recusa de uma ferramenta (`isError`): o primeiro conteúdo de texto, com os espaços juntos, até 300. */
+function fraseDoConteudo(conteudo: unknown): string {
+  if (!Array.isArray(conteudo)) return '';
+  for (const c of conteudo as unknown[]) {
+    if (c && typeof c === 'object' && (c as { type?: unknown }).type === 'text') {
+      const texto = (c as { text?: unknown }).text;
+      if (typeof texto === 'string') return texto.split(/\s+/).filter((p) => p !== '').join(' ').slice(0, 300);
+    }
+  }
+  return '';
+}
+
+/**
+ * O cliente pronto de uma porta MCP do Padrão (§6 e §14), geração 2026-07-28 sem estado. Cada chamada é um POST com
+ * o pedido JSON-RPC, a versão no `_meta` e nos cabeçalhos que a especificação manda a porta conferir contra o corpo
+ * (`MCP-Method`, `MCP-Name`, `MCP-Protocol-Version`), o token do DMS ID (destino = o recurso) e o segredo da ligação.
+ * Lê a resposta em JSON ou em fluxo. O limite (429) e o produto fora (502, 503, 504, sem resposta) repetem com recuo,
+ * só em leitura ou com `chaveIdempotencia`; o 401 pede outro token uma vez, menos `ligacao-invalida`. Não segue
+ * redirecionamento: o token não vai a outro lugar. Cada falha sai como `ErroMcp`, com o tipo separado.
+ */
+export class ClienteMcp {
+  private readonly endereco: string;
+  private readonly recurso: string;
+  private readonly permissoes: readonly string[];
+  private readonly dmsId: ClienteDmsId;
+  private readonly ligacao: string | undefined;
+  private readonly cliente: { name: string; version: string };
+  private readonly buscar: typeof fetch;
+  private readonly tentativas: number;
+  private readonly recuo: RecuoDaRepeticao;
+  private readonly tempoLimiteMs: number;
+  private readonly maxPaginas: number;
+  private readonly esperar: (ms: number) => Promise<void>;
+  private readonly sorteio: () => number;
+  private readonly relogio: () => number;
+  private ultimoId = 0;
+
+  constructor(o: OpcoesClienteMcp) {
+    this.endereco = new URL(o.endereco).href;
+    this.recurso = o.recurso;
+    this.permissoes = [...o.permissoes];
+    this.dmsId = o.dmsId;
+    this.ligacao = o.ligacao;
+    this.cliente = { name: o.cliente?.nome ?? 'dms', version: o.cliente?.versao ?? VERSAO_PACOTE };
+    this.buscar = o.buscar ?? fetch;
+    this.tentativas = Math.max(1, Math.floor(o.tentativas ?? 4));
+    this.recuo = { ...RECUO_PADRAO, ...o.recuo };
+    this.tempoLimiteMs = o.tempoLimiteMs ?? 15_000;
+    this.maxPaginas = Math.max(1, Math.floor(o.maxPaginas ?? 50));
+    this.esperar = o.esperar ?? ((ms) => new Promise((resolver) => setTimeout(resolver, ms)));
+    this.sorteio = o.sorteio ?? Math.random;
+    this.relogio = o.relogio ?? Date.now;
+  }
+
+  /**
+   * Chama uma ferramenta e devolve o resultado já lido: o `structuredContent`; na porta que ainda manda só texto, o
+   * JSON desse texto; `null` se a ferramenta não devolveu dado. A recusa da ferramenta (`isError`) e toda outra falha
+   * saem como `ErroMcp`.
+   */
+  async chamar<T = unknown>(ferramenta: string, argumentos: Readonly<Record<string, unknown>> = {}, o: OpcoesChamadaMcp = {}): Promise<T> {
+    const chave = argumentos.chaveIdempotencia;
+    if (chave !== undefined && !chaveIdempotenciaMcpValida(chave)) {
+      throw new ErroMcp({ tipo: 'protocolo', ferramenta, problema: 'chave-idempotencia-invalida' });
+    }
+    const repete = o.leitura === true || chave !== undefined;
+    const { result, tentativas } = await this.enviar('tools/call', { name: ferramenta, arguments: argumentos }, ferramenta, repete, metaDeQuemPediu(o.quemPediu ?? {}));
+    if (result.isError === true) {
+      const frase = fraseDoConteudo(result.content);
+      const dados = dadosDoResultado(result);
+      throw new ErroMcp({ tipo: 'ferramenta', ferramenta, status: 200, frase, dados, podeRepetir: frase.toLowerCase().startsWith('erro interno'), tentativas });
+    }
+    return dadosDoResultado(result) as T;
+  }
+
+  /** As ferramentas que a credencial pode usar (`tools/list`, todas as páginas). Repete como uma leitura. */
+  async listar(): Promise<FerramentaMcp[]> {
+    const ferramentas: FerramentaMcp[] = [];
+    const vistos = new Set<string>();
+    let cursor: string | undefined;
+    for (let pagina = 1; pagina <= this.maxPaginas; pagina += 1) {
+      const { result, tentativas } = await this.enviar('tools/list', cursor === undefined ? {} : { cursor }, undefined, true);
+      const lista = result.tools;
+      if (!Array.isArray(lista)) throw new ErroMcp({ tipo: 'resposta-invalida', ferramenta: 'tools/list', status: 200, problema: 'sem-ferramentas', tentativas });
+      for (const f of lista as unknown[]) {
+        if (f && typeof f === 'object' && typeof (f as { name?: unknown }).name === 'string') ferramentas.push(f as FerramentaMcp);
+      }
+      const proximo = result.nextCursor;
+      if (typeof proximo !== 'string' || proximo === '') return ferramentas;
+      if (vistos.has(proximo)) throw new ErroMcp({ tipo: 'resposta-invalida', ferramenta: 'tools/list', status: 200, problema: 'cursor-repetido', tentativas });
+      vistos.add(proximo);
+      cursor = proximo;
+    }
+    throw new ErroMcp({ tipo: 'resposta-invalida', ferramenta: 'tools/list', status: 200, problema: 'paginas-demais' });
+  }
+
+  private async enviar(
+    metodo: 'tools/call' | 'tools/list',
+    params: Record<string, unknown>,
+    nome: string | undefined,
+    repete: boolean,
+    quemPediu: Record<string, unknown> = {},
+  ): Promise<{ result: Record<string, unknown>; tentativas: number }> {
+    const rotulo = nome ?? metodo;
+    let renovou = false;
+    let tentativa = 0;
+    for (;;) {
+      tentativa += 1;
+      this.ultimoId = (this.ultimoId % 1_000_000_000) + 1;
+      const id = this.ultimoId;
+      const token = await this.dmsId.token(this.recurso, this.permissoes);
+      const cabecalhos: Record<string, string> = {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-method': metodo,
+        'mcp-protocol-version': VERSAO_MCP,
+      };
+      if (nome !== undefined) cabecalhos['mcp-name'] = nome;
+      if (this.ligacao) cabecalhos[CABECALHO_LIGACAO] = this.ligacao;
+      const corpo = {
+        jsonrpc: '2.0',
+        id,
+        method: metodo,
+        params: {
+          ...params,
+          _meta: {
+            ...quemPediu,
+            'io.modelcontextprotocol/protocolVersion': VERSAO_MCP,
+            'io.modelcontextprotocol/clientInfo': this.cliente,
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      };
+      let r: Response | null = null;
+      let texto = '';
+      try {
+        r = await this.buscar(this.endereco, {
+          method: 'POST',
+          headers: cabecalhos,
+          body: JSON.stringify(corpo),
+          redirect: 'error',
+          signal: AbortSignal.timeout(this.tempoLimiteMs),
+        });
+        texto = await r.text();
+      } catch {
+        r = null;
+      }
+      const status = r ? r.status : 0;
+      const retryAfter = r ? r.headers.get('retry-after') : null;
+      const tipoConteudo = r ? (r.headers.get('content-type') ?? '') : '';
+      const emFluxo = tipoConteudo.toLowerCase().startsWith('text/event-stream');
+      let lido: unknown = null;
+      if (!emFluxo && texto !== '') {
+        try {
+          lido = JSON.parse(texto) as unknown;
+        } catch {
+          lido = null;
+        }
+      }
+      const problema = problemaDaResposta(lido);
+
+      if (status === 401 && !renovou && problema !== 'ligacao-invalida') {
+        renovou = true;
+        tentativa -= 1;
+        this.dmsId.esquecer(this.recurso, this.permissoes);
+        continue;
+      }
+      if (repete && respostaParaRepetir(status) && tentativa < this.tentativas) {
+        await this.esperar(esperaDaRepeticao(tentativa, retryAfter, this.recuo, this.sorteio(), this.relogio()));
+        continue;
+      }
+      const base = { ferramenta: rotulo, status, problema, retryAfter, tentativas: tentativa };
+      if (!r) throw new ErroMcp({ ...base, tipo: 'sem-resposta', problema: 'sem-resposta', podeRepetir: true });
+      const www = r.headers.get('www-authenticate');
+      if (status === 401) throw new ErroMcp({ ...base, tipo: problema === 'ligacao-invalida' ? 'ligacao' : 'token', wwwAuthenticate: www });
+      if (status === 403) {
+        const faltando = permissoesQueFaltam(www);
+        const semPermissao = faltando.length > 0 || problema === 'escopo-insuficiente';
+        throw new ErroMcp({ ...base, tipo: semPermissao ? 'permissao' : 'recusada', faltando, wwwAuthenticate: www });
+      }
+      if (status === 429) throw new ErroMcp({ ...base, tipo: 'limite', podeRepetir: true });
+      if (respostaParaRepetir(status)) throw new ErroMcp({ ...base, tipo: 'indisponivel', podeRepetir: true });
+
+      const mensagens = emFluxo ? mensagensDoFluxo(texto) : [lido];
+      const resposta = mensagens.find(
+        (m): m is { jsonrpc?: unknown; id?: unknown; result?: unknown; error?: unknown } =>
+          !!m && typeof m === 'object' && (m as { id?: unknown }).id === id && ('result' in m || 'error' in m),
+      );
+      // No 4xx, a porta pode devolver o erro JSON-RPC com o id nulo (corpo que nem chegou a ser lido como pedido).
+      const comErro =
+        resposta ??
+        (status >= 400 ? (mensagens.find((m) => !!m && typeof m === 'object' && 'error' in m) as { error?: unknown } | undefined) : undefined);
+      if (comErro && comErro.error && typeof comErro.error === 'object') {
+        const erro = comErro.error as { code?: unknown; message?: unknown };
+        const codigo = typeof erro.code === 'number' ? erro.code : null;
+        const mensagem = typeof erro.message === 'string' ? erro.message : '';
+        // A porta não lista o que a credencial não pode usar: chamar mesmo assim responde "não encontrada" (§6).
+        const ausente = codigo === -32602 && nome !== undefined && mensagem === `Tool ${nome} not found`;
+        throw new ErroMcp({ ...base, tipo: ausente ? 'permissao' : 'protocolo', codigo, problema: ausente ? 'ferramenta-ausente' : problema });
+      }
+      if (status < 200 || status >= 300) throw new ErroMcp({ ...base, tipo: 'protocolo' });
+      if (!resposta || !resposta.result || typeof resposta.result !== 'object') {
+        throw new ErroMcp({ ...base, tipo: 'resposta-invalida', problema: 'sem-resultado' });
+      }
+      return { result: resposta.result as Record<string, unknown>, tentativas: tentativa };
+    }
   }
 }
 
@@ -1243,6 +1688,89 @@ export function problemaDaParada(): ErroProblema {
   return new ErroProblema('integracao-parada', 'Esta integração está parada pela DMS no momento. Tente de novo mais tarde.', { retryAfterSeg: 60 });
 }
 
+// A lista de aplicativos de PARCEIRO aprovados pela DMS (F4, parte B; decisões F4-2, F4-5 e F4-6). Só acrescenta
+// parceiro: os produtos DMS seguem na lista do código de cada produto, que vence (um client_id que o código conhece é
+// `dms`, mesmo se aparecer aqui). A lista diz o que a DMS aprovou; o teto da classe `parceiro` continua no código do
+// produto (`permissoesEfetivas`, Padrão §1), e quem para um aplicativo é a lista de parada (nível `aplicativo`, alvo =
+// o client_id), não a saída desta lista.
+
+/** A permissão do recurso do hub para ler a lista de aprovados. Vai num token À PARTE: o registro, a parada e a batida não dependem dela. */
+export const PERMISSAO_APLICATIVOS_HUB = 'aplicativos.ler';
+
+/** A etapa do aplicativo de parceiro (F4-6): teste com até 3 lojas, só leitura e sem dado pessoal; depois, produção. */
+export type EtapaDoParceiro = 'teste' | 'producao';
+
+export type AplicativoAprovado = {
+  /** O client_id do aplicativo de produção no DMS ID (o `client_id` do token), criado pelo console na aprovação (F4-5). */
+  aplicativo: string;
+  nome: string;
+  /** O que o dono da loja lê na tela do clique (Padrão §3). */
+  para_que_serve: string;
+  /** A empresa conferida pela DMS: o selo "verificado pela DMS" é a própria aprovação. */
+  empresa: { razao_social: string; cnpj: string };
+  etapa: EtapaDoParceiro;
+  /**
+   * Só as permissões APROVADAS, com o motivo que o parceiro declarou (o dono da loja lê) e se ela é NECESSÁRIA para o
+   * aplicativo funcionar; as opcionais aparecem desligadas na tela do clique (F4-14, 0.9.0).
+   */
+  permissoes: Array<{ nome: string; motivo: string; necessaria: boolean }>;
+  /** Os endereços de volta da autorização por clique (https). */
+  enderecos_de_volta: string[];
+  /**
+   * As BASES de onde o aplicativo pode receber avisos (Padrão §9; F4-11, 0.9.0): https, caminho terminado em barra; o
+   * endereço do aviso é a base + UM trecho (o id da ligação no aplicativo), pela regra de `destinoAvisoPermitido`.
+   */
+  bases_dos_avisos: string[];
+  /** Na etapa de teste, 3 lojas por APLICATIVO, somando todas as empresas (F4-12); na produção, nulo (sem teto do hub). */
+  lojas_max: number | null;
+  so_leitura: boolean;
+  dado_pessoal: boolean;
+  aprovado_em: string;
+};
+export type ListaDeAprovados = { versao: number; itens: AplicativoAprovado[] };
+
+const ehListaDeTextos = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** A lista veio no formato do hub (o produto não usa uma lista torta: fica com a anterior). */
+export function listaDeAprovadosValida(v: unknown): v is ListaDeAprovados {
+  if (!v || typeof v !== 'object') return false;
+  const l = v as { versao?: unknown; itens?: unknown };
+  if (typeof l.versao !== 'number' || !Number.isInteger(l.versao) || !Array.isArray(l.itens)) return false;
+  return l.itens.every((i: unknown) => {
+    const a = i as Record<string, unknown> | null;
+    if (!a || typeof a !== 'object') return false;
+    const empresa = a.empresa as { razao_social?: unknown; cnpj?: unknown } | null;
+    const permissoes = a.permissoes;
+    return (
+      typeof a.aplicativo === 'string' &&
+      a.aplicativo.length > 0 &&
+      typeof a.nome === 'string' &&
+      typeof a.para_que_serve === 'string' &&
+      !!empresa &&
+      typeof empresa.razao_social === 'string' &&
+      typeof empresa.cnpj === 'string' &&
+      (a.etapa === 'teste' || a.etapa === 'producao') &&
+      Array.isArray(permissoes) &&
+      permissoes.every((p: unknown) => {
+        const x = p as { nome?: unknown; motivo?: unknown; necessaria?: unknown } | null;
+        return !!x && typeof x.nome === 'string' && typeof x.motivo === 'string' && typeof x.necessaria === 'boolean';
+      }) &&
+      ehListaDeTextos(a.enderecos_de_volta) &&
+      ehListaDeTextos(a.bases_dos_avisos) &&
+      (a.lojas_max === null || (typeof a.lojas_max === 'number' && Number.isInteger(a.lojas_max) && a.lojas_max > 0)) &&
+      typeof a.so_leitura === 'boolean' &&
+      typeof a.dado_pessoal === 'boolean' &&
+      typeof a.aprovado_em === 'string'
+    );
+  });
+}
+
+/** O aplicativo de parceiro aprovado para este client_id, ou nulo (desconhecido para o hub: o produto recusa parceiro). */
+export function aprovadoQueVale(lista: ListaDeAprovados | null, aplicativo: string | null | undefined): AplicativoAprovado | null {
+  if (!lista || !aplicativo) return null;
+  return lista.itens.find((i) => i.aplicativo === aplicativo) ?? null;
+}
+
 /**
  * O que sai da mensagem de erro antes de ir ao hub (Padrão §11): segredo e token, e-mail, endereço com parâmetros,
  * identificador, documento, telefone e número longo. Toda expressão é linear (sem repetição aninhada) e o texto é
@@ -1256,7 +1784,11 @@ const LIMPEZAS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(\bhttps?:\/\/[^\s?#]+)[?#]\S*/gi, '$1?…'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
   [/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '<documento>'],
-  [/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '<documento>'],
+  // CNPJ com pontuação, também o com letras (12 letras ou números e 2 dígitos: "12.ABC.345/01DE-35", a partir de 07/2026)
+  [/\b[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}\/[0-9A-Z]{4}-\d{2}\b/gi, '<documento>'],
+  // CNPJ com letras sem pontuação: 12 maiúsculas ou números, com pelo menos uma letra e um número, e 2 dígitos; o só de
+  // números fica para a linha do "número longo"
+  [/\b(?=[0-9A-Z]{0,11}[A-Z])(?=[0-9A-Z]{0,11}\d)[0-9A-Z]{12}\d{2}\b/g, '<documento>'],
   // telefone com o DDD separado ("(21) 3456-7890", "+55 21 9…"), celular sem separador (DDD + 9 + 8 dígitos) e número
   // local com hífen; sequência de dígitos sem forma de telefone vira "número" na linha seguinte
   [/(?<!\d)(?:\+?55[\s-]?)?(?:\(\d{2}\)[\s-]?|\d{2}[\s-])9?\d{4}[\s-]?\d{4}(?!\d)/g, '<telefone>'],
@@ -1304,6 +1836,12 @@ export type OpcoesClienteHub = {
   aoMudarLista?: (lista: ListaDeParada) => void;
   /** Cada falha de envio ou de leitura, com o motivo (sem dado). */
   aoFalhar?: (motivo: string) => void;
+  /**
+   * Ler a lista de aplicativos de parceiro aprovados (0.8.0; F4, parte B). Só com esta opção o cliente pede o token com
+   * `aplicativos.ler` (um token à parte) e lê a lista: ao iniciar e quando a batida mostra versão mais nova. `inicial`
+   * é a cópia que o produto guardou (vale até o hub responder); `aoMudar`, para ele guardar a nova.
+   */
+  aprovados?: { inicial?: ListaDeAprovados | null; aoMudar?: (lista: ListaDeAprovados) => void };
   buscar?: typeof fetch;
   relogio?: () => number;
   tempoLimiteMs?: number;
@@ -1323,6 +1861,8 @@ export const PAUSA_AVISOS_SEM_ROTA_MS = 30 * 60_000;
  * novo. As mudanças ficam na fila (são eventos de segurança), até o teto dela.
  */
 export const PAUSA_ACOES_SEM_ROTA_MS = 30 * 60_000;
+/** O hub que ainda não tem a rota da lista de aprovados (404, antes da 0.8.0): o cliente espera este tempo e lê de novo. */
+export const PAUSA_APROVADOS_SEM_ROTA_MS = 30 * 60_000;
 
 const motivoDe = (erro: unknown) => (erro instanceof ErroDmsId ? erro.message : erro instanceof Error ? `${erro.name}: ${erro.message}`.slice(0, 200) : String(erro).slice(0, 200));
 
@@ -1352,6 +1892,11 @@ export class ClienteHub {
   private readonly aceitaIntegracoes: (() => boolean) | undefined;
   private readonly aoMudarLista: ((lista: ListaDeParada) => void) | undefined;
   private readonly aoFalhar: ((motivo: string) => void) | undefined;
+  private readonly lerAprovadosLigado: boolean;
+  private readonly aoMudarAprovados: ((lista: ListaDeAprovados) => void) | undefined;
+  private aprovadosLista: ListaDeAprovados | null;
+  private aprovadosLidaEm: number | null = null;
+  private aprovadosParadosAte = 0;
   private readonly buscar: typeof fetch;
   private readonly relogio: () => number;
   private readonly tempoLimiteMs: number;
@@ -1388,6 +1933,9 @@ export class ClienteHub {
     this.teto = o.tetoDaFila ?? 5_000;
     this.intervalos = { paradaMs: o.intervalos?.paradaMs ?? 15_000, envioMs: o.intervalos?.envioMs ?? 5_000, batidaMs: o.intervalos?.batidaMs ?? 60_000 };
     this.lista = o.listaInicial ?? null;
+    this.lerAprovadosLigado = !!o.aprovados;
+    this.aoMudarAprovados = o.aprovados?.aoMudar;
+    this.aprovadosLista = o.aprovados?.inicial ?? null;
   }
 
   /** Anota uma chamada para o registro central. */
@@ -1479,7 +2027,23 @@ export class ClienteHub {
     return paradaQueVale(this.lista, this.produto, c);
   }
 
-  get estado(): { fila: number; avisos: number; acoes: number; erros: number; descartadas: number; paradaVersao: number | null; paradaLidaEm: number | null; ultimaFalha: string | null } {
+  /** O aplicativo de parceiro aprovado para este client_id, pela última lista recebida (só com a opção `aprovados`). */
+  aprovado(aplicativo: string | null | undefined): AplicativoAprovado | null {
+    return aprovadoQueVale(this.aprovadosLista, aplicativo);
+  }
+
+  get estado(): {
+    fila: number;
+    avisos: number;
+    acoes: number;
+    erros: number;
+    descartadas: number;
+    paradaVersao: number | null;
+    paradaLidaEm: number | null;
+    aprovadosVersao: number | null;
+    aprovadosLidaEm: number | null;
+    ultimaFalha: string | null;
+  } {
     return {
       fila: this.chamadas.length,
       avisos: this.avisos.length,
@@ -1488,6 +2052,8 @@ export class ClienteHub {
       descartadas: this.descartadas,
       paradaVersao: this.lista ? this.lista.versao : null,
       paradaLidaEm: this.listaLidaEm,
+      aprovadosVersao: this.aprovadosLista ? this.aprovadosLista.versao : null,
+      aprovadosLidaEm: this.aprovadosLidaEm,
       ultimaFalha: this.ultimaFalha,
     };
   }
@@ -1497,11 +2063,14 @@ export class ClienteHub {
     if (this.aoFalhar) this.aoFalhar(motivo);
   }
 
-  /** Um pedido ao hub com o token do DMS ID; o 401 joga o token fora e tenta uma vez de novo. */
-  private async pedir(metodo: string, caminho: string, corpo?: unknown, cabecalhos: Record<string, string> = {}): Promise<Response> {
+  /**
+   * Um pedido ao hub com o token do DMS ID; o 401 joga o token fora e tenta uma vez de novo. A lista de aprovados vai com
+   * outro conjunto de permissões (outro token, guardado à parte pelo cliente do DMS ID).
+   */
+  private async pedir(metodo: string, caminho: string, corpo?: unknown, cabecalhos: Record<string, string> = {}, permissoes: readonly string[] = PERMISSOES_HUB): Promise<Response> {
     let ultima: Response | null = null;
     for (let tentativa = 0; tentativa < 2; tentativa++) {
-      const token = await this.dmsId.token(this.recurso, PERMISSOES_HUB);
+      const token = await this.dmsId.token(this.recurso, permissoes);
       ultima = await this.buscar(`${this.url}${caminho}`, {
         method: metodo,
         headers: { authorization: `Bearer ${token}`, ...(corpo === undefined ? {} : { 'content-type': 'application/json' }), ...cabecalhos },
@@ -1510,7 +2079,7 @@ export class ClienteHub {
       });
       if (ultima.status !== 401 || tentativa === 1) return ultima;
       await ultima.arrayBuffer().catch(() => null);
-      this.dmsId.esquecer(this.recurso, PERMISSOES_HUB);
+      this.dmsId.esquecer(this.recurso, permissoes);
     }
     return ultima as Response;
   }
@@ -1644,6 +2213,44 @@ export class ClienteHub {
     return this.lista;
   }
 
+  /**
+   * Lê a lista de aplicativos de parceiro aprovados (0.8.0; só com a opção `aprovados`), com ETag. Falhou, recusou (403:
+   * a permissão `aplicativos.ler` ainda não está no papel do produto) ou veio torta: fica a última, nunca uma vazia. O
+   * hub de antes (404) faz esperar `PAUSA_APROVADOS_SEM_ROTA_MS`.
+   */
+  async lerAprovados(): Promise<ListaDeAprovados | null> {
+    if (!this.lerAprovadosLigado || this.relogio() < this.aprovadosParadosAte) return this.aprovadosLista;
+    let r: Response;
+    try {
+      const cabecalhos: Record<string, string> = this.aprovadosLista ? { 'if-none-match': `"v${this.aprovadosLista.versao}"` } : {};
+      r = await this.pedir('GET', '/api/v1/aplicativos', undefined, cabecalhos, [PERMISSAO_APLICATIVOS_HUB]);
+    } catch (erro) {
+      this.falhou(`sem resposta do hub na lista de aprovados (${motivoDe(erro)})`);
+      return this.aprovadosLista;
+    }
+    if (r.status === 304) {
+      await r.arrayBuffer().catch(() => null);
+      this.aprovadosLidaEm = this.relogio();
+      return this.aprovadosLista;
+    }
+    if (!r.ok) {
+      await r.arrayBuffer().catch(() => null);
+      if (r.status === 404) this.aprovadosParadosAte = this.relogio() + PAUSA_APROVADOS_SEM_ROTA_MS;
+      this.falhou(`o hub respondeu ${r.status} na lista de aprovados`);
+      return this.aprovadosLista;
+    }
+    const j: unknown = await r.json().catch(() => null);
+    if (!listaDeAprovadosValida(j)) {
+      this.falhou('a lista de aprovados veio fora do formato');
+      return this.aprovadosLista;
+    }
+    const mudou = !this.aprovadosLista || this.aprovadosLista.versao !== j.versao;
+    this.aprovadosLista = j;
+    this.aprovadosLidaEm = this.relogio();
+    if (mudou && this.aoMudarAprovados) this.aoMudarAprovados(j);
+    return this.aprovadosLista;
+  }
+
   /** A batida: a versão, desde quando, a chave própria e a lista lida. A lista mais nova no hub faz ler na hora. */
   async bater(): Promise<boolean> {
     const corpo: Record<string, unknown> = { versao: this.versao.slice(0, 80), iniciado_em: this.iniciadoEm.toISOString() };
@@ -1661,8 +2268,12 @@ export class ClienteHub {
       this.falhou(`o hub respondeu ${r.status} na batida`);
       return false;
     }
-    const j = (await r.json().catch(() => null)) as { parada_versao?: unknown } | null;
+    const j = (await r.json().catch(() => null)) as { parada_versao?: unknown; aplicativos_versao?: unknown } | null;
     if (j && typeof j.parada_versao === 'number' && (!this.lista || j.parada_versao > this.lista.versao)) await this.lerParada();
+    // a lista de aprovados também vem pela batida (o hub de antes não manda o campo: nada muda)
+    if (this.lerAprovadosLigado && j && typeof j.aplicativos_versao === 'number' && (!this.aprovadosLista || j.aplicativos_versao > this.aprovadosLista.versao)) {
+      await this.lerAprovados();
+    }
     return true;
   }
 
@@ -1680,6 +2291,7 @@ export class ClienteHub {
     cada(this.intervalos.envioMs, () => this.enviar());
     cada(this.intervalos.batidaMs, () => this.bater());
     this.bater().catch((erro: unknown) => this.falhou(motivoDe(erro)));
+    if (this.lerAprovadosLigado) this.lerAprovados().catch((erro: unknown) => this.falhou(motivoDe(erro)));
   }
 
   /** Desliga os relógios e manda o que falta (uma vez). */
@@ -1724,6 +2336,12 @@ export type RotaNoManifesto = {
   resumo: string;
   /** A permissão que a rota exige; nula = qualquer credencial válida da empresa. */
   permissao: string | null;
+  /**
+   * As classes que alcançam ESTA rota (0.10.2), quando são menos que as da permissão: a rota só de produto da DMS que
+   * usa uma permissão que o parceiro também tem (`['dms']`). Sem isto, vale o teto da permissão. Quem recusa de
+   * verdade é o produto (403); aqui é o contrato: o portal não mostra ao parceiro a rota que ele não alcança.
+   */
+  classes?: readonly Classe[];
   /** Só na escrita: `chave` = `Idempotency-Key` obrigatória; `substituicao` = o envio troca o conjunto inteiro (§5). */
   escrita?: 'chave' | 'substituicao';
   /** Sem isto, vale o limite do manifesto. */
@@ -1817,6 +2435,8 @@ export function montarManifesto(e: EntradaManifesto): ManifestoDms {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const r of e.rotas) {
     const operacao: Record<string, unknown> = { operationId: idDaOperacao(r.metodo, r.caminho), summary: r.resumo, 'x-dms-permissao': r.permissao };
+    // só quando a rota alcança menos classes que a permissão (0.10.2); sem o campo, vale o teto da permissão
+    if (r.classes) operacao['x-dms-classes'] = [...r.classes];
     if (r.escrita) operacao['x-dms-escrita'] = r.escrita;
     if (r.limite) operacao['x-dms-limite'] = copiaDosLimites(r.limite);
     const parametros: Record<string, unknown>[] = parametrosDoCaminho(r.caminho).map((nome) => ({ name: nome, in: 'path', required: true, schema: { type: 'string' } }));
@@ -1948,6 +2568,8 @@ export function conferirManifesto(doc: unknown): string[] {
   if (!credenciaisBoas) problemas.push('falta dizer as credenciais que a porta aceita (security com dmsId ou acessoProprio, declarados em components.securitySchemes)');
 
   const declaradas = new Set<string>();
+  // o teto de cada permissão bem declarada, para a rota com `x-dms-classes` só poder reduzir (0.10.2)
+  const tetoDe = new Map<string, readonly unknown[]>();
   const permissoes = doc['x-dms-permissoes'];
   if (!ehObjetoSimples(permissoes)) problemas.push('falta x-dms-permissoes');
   else {
@@ -1962,6 +2584,7 @@ export function conferirManifesto(doc: unknown): string[] {
       const classes = v.classes;
       const classesBoas = Array.isArray(classes) && classes.length > 0 && new Set(classes).size === classes.length && classes.every((c) => CLASSES_DO_PADRAO.includes(c as Classe));
       if (!classesBoas) problemas.push(`a permissão "${nome}" precisa das classes que podem tê-la, sem repetir (dms, parceiro, proprio)`);
+      else tetoDe.set(nome, classes as readonly unknown[]);
       if (typeof v.sensivel !== 'boolean') problemas.push(`a permissão "${nome}" precisa dizer se é sensível`);
     }
   }
@@ -1992,6 +2615,22 @@ export function conferirManifesto(doc: unknown): string[] {
         if (typeof op.summary !== 'string' || !op.summary.trim()) problemas.push(`${onde}: falta o resumo (summary)`);
         if (!('x-dms-permissao' in op)) problemas.push(`${onde}: falta x-dms-permissao (o nome, ou null para qualquer credencial)`);
         else usa(onde, op['x-dms-permissao']);
+        // as classes da rota (0.10.2): uma lista do Padrão, sem repetir, que só REDUZ o teto da permissão dela
+        const classesDaRota = op['x-dms-classes'];
+        if (classesDaRota !== undefined) {
+          const boas =
+            Array.isArray(classesDaRota) &&
+            classesDaRota.length > 0 &&
+            new Set(classesDaRota).size === classesDaRota.length &&
+            classesDaRota.every((c) => CLASSES_DO_PADRAO.includes(c as Classe));
+          if (!boas) problemas.push(`${onde}: x-dms-classes precisa ser uma lista de classes do Padrão, sem repetir (dms, parceiro, proprio)`);
+          else {
+            const teto = typeof op['x-dms-permissao'] === 'string' ? tetoDe.get(op['x-dms-permissao']) : undefined;
+            if (teto && !(classesDaRota as unknown[]).every((c) => teto.includes(c))) {
+              problemas.push(`${onde}: x-dms-classes só pode reduzir as classes da permissão "${String(op['x-dms-permissao'])}"`);
+            }
+          }
+        }
         if (op['x-dms-limite'] !== undefined) problemas.push(...problemasDoLimite(op['x-dms-limite'], onde));
         if (metodo !== 'get' && op['x-dms-escrita'] !== 'chave' && op['x-dms-escrita'] !== 'substituicao') {
           problemas.push(`${onde}: a escrita precisa de x-dms-escrita (chave ou substituicao, Padrão §5)`);
@@ -2608,6 +3247,565 @@ export function casosDoPedidoDeAcao(a: AdaptadorDoPedido): CasoComum[] {
         const depois = await a.pedir(pedido);
         falhaSe(depois.id !== p.id || depois.situacao !== 'aprovado', 'depois de aprovado, a mesma chave não devolveu o mesmo pedido como está');
         await esperarRecusa(() => a.pedir({ ...pedido, plano: { ...pedido.plano, texto: 'Outro texto.' } }), 'chave-reutilizada', 'a mesma chave com outro conteúdo');
+      },
+    },
+  ];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 12. Agentes e propostas (Padrão §15; fase AG1 do plano dos agentes, 19/12/2026)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Três peças para os agentes dos produtos trabalharem juntos sem um mandar no outro: quem pediu (o agente, a mando de
+// quem, e o rastro) em cada chamada; o texto de terceiro marcado, com teto e sem caractere escondido; e a proposta, que
+// só oferece, em campos de um catálogo fechado. O nível de aprovação sai sempre do catálogo do destino.
+
+/** A chave do ator no `_meta` de uma chamada MCP. */
+export const META_ATOR = 'io.dmstecnologias/ator';
+/** O cabeçalho do ator numa chamada REST: `produto=regem;agente=mister;pessoa=<resumo>`. */
+export const CABECALHO_ATOR = 'DMS-Ator';
+/** O rastro (W3C Trace Context): o mesmo nome no `_meta` e no cabeçalho. */
+export const RASTRO = 'traceparent';
+
+const NOME_DE_AGENTE = /^[a-z][a-z0-9-]{1,63}$/;
+const FORMA_DO_RASTRO = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
+
+/** Quem pediu de verdade: o produto, o agente e, quando foi a mando de alguém, o `resumoDaPessoa` (nunca o e-mail). */
+export type AtorDaChamada = { produto: Produto; agente: string; pessoa?: string };
+
+export function atorValido(v: unknown): v is AtorDaChamada {
+  if (!ehObjetoSimples(v)) return false;
+  const chaves = Object.keys(v).sort().join(',');
+  if (chaves !== 'agente,produto' && chaves !== 'agente,pessoa,produto') return false;
+  if (!ehProduto(v.produto) || typeof v.agente !== 'string' || !NOME_DE_AGENTE.test(v.agente)) return false;
+  return !('pessoa' in v) || (typeof v.pessoa === 'string' && RESUMO_SHA256.test(v.pessoa));
+}
+
+export function rastroValido(v: unknown): v is string {
+  const m = typeof v === 'string' ? FORMA_DO_RASTRO.exec(v) : null;
+  return !!m && m[1] !== '0'.repeat(32) && m[2] !== '0'.repeat(16);
+}
+
+/** Um rastro novo ou, com o `de` recebido, a continuação dele: o mesmo código do pedido, com um passo novo. */
+export function novoRastro(de?: string): string {
+  const codigo = rastroValido(de) ? codigoDoRastro(de) : randomBytes(16).toString('hex');
+  return `00-${codigo}-${randomBytes(8).toString('hex')}-01`;
+}
+
+/** O código que segue o pedido de ponta a ponta: o mesmo nos registros de todos os produtos. */
+export function codigoDoRastro(rastro: string): string {
+  return rastro.slice(3, 35);
+}
+
+/** Quem pediu e o rastro, para os clientes prontos (`pedir` e `chamar`). */
+export type QuemPediu = { ator?: AtorDaChamada; rastro?: string };
+
+function conferirQuemPediu(q: QuemPediu): void {
+  if (q.ator !== undefined && !atorValido(q.ator)) throw new TypeError('O ator da chamada leva produto, agente e, se houver, o resumo da pessoa.');
+  if (q.rastro !== undefined && !rastroValido(q.rastro)) throw new TypeError('O rastro da chamada segue o formato traceparent (novoRastro).');
+}
+
+/** Os cabeçalhos de quem pediu, numa chamada REST. */
+export function cabecalhosDeQuemPediu(q: QuemPediu): Record<string, string> {
+  conferirQuemPediu(q);
+  const c: Record<string, string> = {};
+  if (q.ator) c[CABECALHO_ATOR] = `produto=${q.ator.produto};agente=${q.ator.agente}${q.ator.pessoa ? `;pessoa=${q.ator.pessoa}` : ''}`;
+  if (q.rastro) c[RASTRO] = q.rastro;
+  return c;
+}
+
+/** O que entra no `_meta` de uma chamada MCP. */
+export function metaDeQuemPediu(q: QuemPediu): Record<string, unknown> {
+  conferirQuemPediu(q);
+  return { ...(q.ator ? { [META_ATOR]: q.ator } : {}), ...(q.rastro ? { [RASTRO]: q.rastro } : {}) };
+}
+
+function lerCabecalhoDoAtor(v: unknown): unknown {
+  if (typeof v !== 'string' || v.length > 250) return null;
+  const pares = v.split(';').map((parte): [string, string] => {
+    const i = parte.indexOf('=');
+    return [parte.slice(0, Math.max(0, i)).trim(), parte.slice(i + 1).trim()];
+  });
+  const o = Object.fromEntries(pares);
+  return Object.keys(o).length === pares.length ? o : null;
+}
+
+export type ChamadaComAtor = {
+  ator: AtorDaChamada | null;
+  /** O rastro que veio; torto ou ausente, um novo (a especificação manda recomeçar). */
+  rastro: string;
+  /** O ator disse ser de um produto, e o token é de outro: o ator não vale, e o caso se anota. */
+  divergente: boolean;
+};
+
+/**
+ * Quem pediu, do lado de quem recebe: do `_meta` (MCP) ou dos cabeçalhos (REST). Serve só ao REGISTRO: o ator ausente
+ * ou torto não recusa a chamada, e o ator certo não libera nada. Quem decide é a ligação, com a permissão.
+ */
+export function atorDaChamada(veio: { meta?: unknown; ator?: unknown; rastro?: unknown }, produtoDoToken: Produto | null): ChamadaComAtor {
+  const meta = ehObjetoSimples(veio.meta) ? veio.meta : {};
+  const lido = meta[META_ATOR] ?? lerCabecalhoDoAtor(veio.ator);
+  const ator = atorValido(lido) ? lido : null;
+  const divergente = ator !== null && ator.produto !== produtoDoToken;
+  const rastro = meta[RASTRO] ?? veio.rastro;
+  return { ator: divergente ? null : ator, rastro: rastroValido(rastro) ? rastro : novoRastro(), divergente };
+}
+
+// O que some do texto: os controles (menos a quebra de linha e a tabulação), os invisíveis de largura zero, os que trocam
+// a direção da leitura e o bloco de "etiquetas" do Unicode, usado para esconder ordem num texto que parece vazio. O
+// U+200C e o U+200D ficam: fazem parte de emoji e de escrita comum.
+const ehEscondido = (c: number): boolean =>
+  (c < 0x20 && c !== 0x0a && c !== 0x09) ||
+  (c >= 0x7f && c <= 0x9f) ||
+  c === 0xad ||
+  c === 0x200b ||
+  c === 0x200e ||
+  c === 0x200f ||
+  (c >= 0x202a && c <= 0x202e) ||
+  (c >= 0x2060 && c <= 0x2069) ||
+  c === 0xfeff ||
+  c === 0xe0001 ||
+  (c >= 0xe0020 && c <= 0xe007f);
+
+/** O texto sem caractere escondido, com a quebra de linha em LF. */
+export function semEscondidos(texto: string): string {
+  let limpo = '';
+  for (const letra of texto.replace(/\r\n?/g, '\n')) if (!ehEscondido(letra.codePointAt(0) ?? 0)) limpo += letra;
+  return limpo;
+}
+
+/** O texto de e-mail, página, anexo ou comentário como um agente o recebe: marcado, nunca como instrução. */
+export type TextoDeTerceiro = {
+  origem: 'terceiro';
+  texto: string;
+  cortado: boolean;
+  /** Só no texto cortado: o tamanho em bytes e o SHA-256 do que chegou. */
+  bytes_do_original?: number;
+  sha256_do_original?: string;
+};
+
+/**
+ * Marca o texto de terceiro para um agente ler (Padrão §15): sem caractere escondido, com o teto de bytes de quem chama
+ * e, se cortou, com a marca do corte, o tamanho e o resumo do original. O que não é texto vira erro com tipo, nunca um
+ * texto vazio que parece resposta.
+ */
+export function textoDeTerceiro(original: unknown, tetoBytes: number): TextoDeTerceiro {
+  if (!Number.isSafeInteger(tetoBytes) || tetoBytes < 1) throw new TypeError('O teto do texto de terceiro é um número inteiro de bytes, maior que zero.');
+  if (typeof original !== 'string') throw new ErroProblema('parametro-invalido', 'O conteúdo de terceiro não chegou como texto.');
+  const limpo = semEscondidos(original);
+  if (Buffer.byteLength(limpo, 'utf8') <= tetoBytes) return { origem: 'terceiro', texto: limpo, cortado: false };
+  let texto = '';
+  let bytes = 0;
+  for (const letra of limpo) {
+    bytes += Buffer.byteLength(letra, 'utf8');
+    if (bytes > tetoBytes) break;
+    texto += letra;
+  }
+  return {
+    origem: 'terceiro',
+    texto,
+    cortado: true,
+    bytes_do_original: Buffer.byteLength(original, 'utf8'),
+    sha256_do_original: createHash('sha256').update(original, 'utf8').digest('hex'),
+  };
+}
+
+/** As situações da tarefa MCP (extensão `io.modelcontextprotocol/tasks`). */
+export type SituacaoDaTarefaMcp = 'working' | 'input_required' | 'completed' | 'failed' | 'cancelled';
+
+const TAREFA_DO_PEDIDO: Readonly<Record<SituacaoDoPedido, SituacaoDaTarefaMcp>> = {
+  aguardando: 'input_required',
+  aprovado: 'working',
+  executando: 'working',
+  executado: 'completed',
+  recusado: 'failed',
+  vencido: 'failed',
+  falhou: 'failed',
+  cancelado: 'cancelled',
+};
+
+/** A chamada MCP que espera uma pessoa é uma tarefa: o pedido de ação (seção 11) visto por quem chamou. */
+export function tarefaDoPedido(situacao: SituacaoDoPedido): SituacaoDaTarefaMcp {
+  return TAREFA_DO_PEDIDO[situacao];
+}
+
+/** A escada do efeito, do mais fraco ao mais forte (N0 a N6 do plano dos agentes, parte 6.1). */
+export const NIVEIS_DE_EFEITO = ['ler', 'propor', 'rascunho', 'toque', 'pin', 'digitado', 'so_na_tela'] as const;
+export type NivelDeEfeito = (typeof NIVEIS_DE_EFEITO)[number];
+
+export function ehNivelDeEfeito(v: unknown): v is NivelDeEfeito {
+  return typeof v === 'string' && (NIVEIS_DE_EFEITO as readonly string[]).includes(v);
+}
+
+export function nivelMaisFraco(a: NivelDeEfeito, b: NivelDeEfeito): boolean {
+  return NIVEIS_DE_EFEITO.indexOf(a) < NIVEIS_DE_EFEITO.indexOf(b);
+}
+
+/** A opção "agora não": existe em todo catálogo, sem efeito nenhum. */
+export const EFEITO_NENHUM = 'nenhum';
+
+/** O que um tipo de proposta pode ser: a versão, quem manda e os efeitos que oferece. */
+export type TipoDeProposta = { versao: number; produtos: readonly Produto[]; efeitos: readonly string[] };
+
+/**
+ * O catálogo fechado, que mora no CÓDIGO do produto de destino (o Regem) e muda por PR. O nível é do efeito, e não do
+ * tipo nem do produto que propõe: o mesmo efeito pede a mesma prova, venha de onde vier.
+ */
+export type CatalogoDePropostas = {
+  tipos: Readonly<Record<string, TipoDeProposta>>;
+  efeitos: Readonly<Record<string, NivelDeEfeito>>;
+};
+
+const NOME_DE_CAMPO = /^[a-z][a-z0-9_]{0,63}$/;
+const tem = (o: object, nome: string): boolean => Object.prototype.hasOwnProperty.call(o, nome);
+
+/** Os defeitos do catálogo, para o teste do produto: lista vazia = serve. */
+export function conferirCatalogo(c: CatalogoDePropostas): string[] {
+  const p: string[] = [];
+  for (const [nome, nivel] of Object.entries(c.efeitos)) {
+    if (!NOME_DE_CAMPO.test(nome)) p.push(`efeito "${nome}": o nome vai em minúsculas, com _`);
+    if (!ehNivelDeEfeito(nivel)) p.push(`efeito "${nome}": nível desconhecido`);
+    if (nome === EFEITO_NENHUM) p.push(`efeito "${nome}": já existe em todo catálogo`);
+  }
+  for (const [nome, t] of Object.entries(c.tipos)) {
+    if (!nomeComPonto(nome)) p.push(`tipo "${nome}": o nome vai como area.situacao`);
+    if (!Number.isSafeInteger(t.versao) || t.versao < 1) p.push(`tipo "${nome}": a versão é um inteiro a partir de 1`);
+    if (!t.produtos.length || !t.produtos.every(ehProduto)) p.push(`tipo "${nome}": falta dizer quais produtos mandam`);
+    if (!t.efeitos.length) p.push(`tipo "${nome}": sem efeito nenhum para oferecer`);
+    for (const e of t.efeitos) if (!tem(c.efeitos, e)) p.push(`tipo "${nome}": o efeito "${e}" não está no catálogo`);
+  }
+  return p;
+}
+
+export const URGENCIAS_DA_PROPOSTA = ['hoje', 'esta_semana', 'sem_pressa'] as const;
+
+/** O que se viu. Cada fato diz quando foi lido e de onde veio: número sem origem não entra. */
+export type FatoDaProposta = { fato: string; valor: string | number | boolean | null; lido_em: string; fonte: string };
+
+export type OpcaoDaProposta = {
+  id: string;
+  /** Só a primeira, e sempre ela. */
+  recomendada?: true;
+  efeito: string;
+  /** Só informa. Vale o do catálogo do destino; mais fraco que ele, a proposta é recusada e anotada. */
+  nivel: NivelDeEfeito;
+  parametros?: Record<string, unknown>;
+  pode_mudar?: string[];
+  /** Quanto a opção gasta, quando a loja paga. */
+  custo_estimado_centavos?: number;
+};
+
+/** A proposta como viaja: só campos. Sem texto pronto, sem canal, sem hora e sem ordem de fazer. */
+export type Proposta = {
+  numero: string;
+  /** A situação, começando pelo produto: a mesma não abre outra proposta. */
+  chave: string;
+  tipo: string;
+  versao_do_tipo: number;
+  origem: { produto: Produto; regra: string };
+  /** Os códigos internos do destino, nunca nome nem CNPJ. A empresa tem de ser a da ligação. */
+  empresa: string;
+  loja?: string;
+  fatos: FatoDaProposta[];
+  prazos?: { acaba_em?: string; decidir_ate?: string };
+  opcoes: OpcaoDaProposta[];
+  se_ninguem_decidir: string;
+  quem_pode?: string;
+  urgencia_sugerida: (typeof URGENCIAS_DA_PROPOSTA)[number];
+  vence_em: string;
+  /** A tela do próprio produto (`liame/plano-de-conteudo`), nunca um endereço. */
+  tela?: string;
+};
+
+export const TETO_DA_PROPOSTA_BYTES = 32 * 1024;
+const TETO_DE_FATOS = 50;
+const TETO_DE_OPCOES = 6;
+const TETO_DO_TEXTO_NA_PROPOSTA = 200;
+const CODIGO_INTERNO = /^[A-Za-z0-9_.:-]{1,100}$/;
+const CHAVE_DA_SITUACAO = /^[a-z]{1,20}(\/[A-Za-z0-9_.:-]{1,64}){1,6}$/;
+const TELA_DO_PRODUTO = /^[a-z]{1,20}(\/[a-z0-9_-]{1,64}){1,6}$/;
+const DIA = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+
+/** Uma data que existe: o `Date.parse` sozinho aceita 30/02 em alguns formatos, então confere a ida e a volta. */
+function ehDia(v: unknown): v is string {
+  if (typeof v !== 'string' || !DIA.test(v)) return false;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+}
+function ehInstante(v: unknown): v is string {
+  return typeof v === 'string' && INSTANTE.test(v) && ehDia(v.slice(0, 10)) && !Number.isNaN(Date.parse(v));
+}
+const ehDiaOuInstante = (v: unknown): v is string => ehDia(v) || ehInstante(v);
+const ehTextoCurto = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= TETO_DO_TEXTO_NA_PROPOSTA;
+
+/** Os campos que faltam ou sobram num objeto; nulo = certo. */
+function camposFora(v: unknown, onde: string, obrigatorios: readonly string[], opcionais: readonly string[] = []): string | null {
+  if (!ehObjetoSimples(v)) return `${onde}: precisa ser um objeto.`;
+  const falta = obrigatorios.find((c) => !tem(v, c));
+  if (falta) return `${onde}: falta "${falta}".`;
+  const sobra = Object.keys(v).find((c) => !obrigatorios.includes(c) && !opcionais.includes(c));
+  return sobra === undefined ? null : `${onde}: o campo "${sobra.slice(0, 40)}" não faz parte de uma proposta.`;
+}
+
+/** Todos os textos de um valor JSON, nomes de campo inclusive. */
+function* textosDe(v: unknown): Generator<string, void, undefined> {
+  if (typeof v === 'string') yield v;
+  else if (Array.isArray(v)) for (const x of v) yield* textosDe(x);
+  else if (ehObjetoSimples(v)) {
+    for (const [nome, x] of Object.entries(v)) {
+      yield nome;
+      yield* textosDe(x);
+    }
+  }
+}
+
+function problemaDoFato(f: unknown, i: number): string | null {
+  const onde = `fatos[${i}]`;
+  const fora = camposFora(f, onde, ['fato', 'valor', 'lido_em', 'fonte']);
+  if (fora) return fora;
+  const { fato, valor, lido_em, fonte } = f as Record<string, unknown>;
+  if (typeof fato !== 'string' || !NOME_DE_CAMPO.test(fato)) return `${onde}: o nome do fato vai em minúsculas, com _.`;
+  const simples = valor === null || typeof valor === 'boolean' || (typeof valor === 'number' && Number.isFinite(valor)) || ehTextoCurto(valor);
+  if (!simples) return `${onde}: o valor é um número, sim ou não, nulo, ou um texto de até ${TETO_DO_TEXTO_NA_PROPOSTA} letras.`;
+  if (!ehDiaOuInstante(lido_em)) return `${onde}: diga quando o fato foi lido (lido_em).`;
+  if (typeof fonte !== 'string' || !NOME_DE_CAMPO.test(fonte)) return `${onde}: diga de onde o fato veio (fonte).`;
+  return null;
+}
+
+function problemaDaOpcao(o: unknown, i: number): string | null {
+  const onde = `opcoes[${i}]`;
+  const fora = camposFora(o, onde, ['id', 'efeito', 'nivel'], ['recomendada', 'parametros', 'pode_mudar', 'custo_estimado_centavos']);
+  if (fora) return fora;
+  const v = o as Record<string, unknown>;
+  if (typeof v.id !== 'string' || !NOME_DE_CAMPO.test(v.id)) return `${onde}: o id vai em minúsculas, com _.`;
+  if (typeof v.efeito !== 'string' || !NOME_DE_CAMPO.test(v.efeito)) return `${onde}: o efeito vai em minúsculas, com _.`;
+  if (!ehNivelDeEfeito(v.nivel)) return `${onde}: o nível é um destes: ${NIVEIS_DE_EFEITO.join(', ')}.`;
+  if ((i === 0) !== (v.recomendada === true) || (i > 0 && 'recomendada' in v)) return 'opcoes: a primeira é a recomendada, e só ela leva a marca.';
+  if ('parametros' in v && !ehObjetoSimples(v.parametros)) return `${onde}: os parâmetros vão num objeto.`;
+  if ('pode_mudar' in v && !(Array.isArray(v.pode_mudar) && v.pode_mudar.every((c) => typeof c === 'string' && NOME_DE_CAMPO.test(c)))) {
+    return `${onde}: pode_mudar é a lista dos campos que a pessoa troca.`;
+  }
+  if ('custo_estimado_centavos' in v && !centavosSemSinal(v.custo_estimado_centavos)) return `${onde}: o custo vai em centavos, inteiro e sem sinal.`;
+  return null;
+}
+
+/**
+ * A forma da proposta, sem o catálogo: quem manda confere antes de enviar, e o destino confere de novo. Nulo = certa;
+ * senão, a frase do que corrigir. Campo que não existe é recusado: é por ele que um texto pronto ou uma ordem entraria.
+ */
+export function problemaDaProposta(corpo: unknown): string | null {
+  const fora = camposFora(
+    corpo,
+    'proposta',
+    ['numero', 'chave', 'tipo', 'versao_do_tipo', 'origem', 'empresa', 'fatos', 'opcoes', 'se_ninguem_decidir', 'urgencia_sugerida', 'vence_em'],
+    ['loja', 'prazos', 'quem_pode', 'tela'],
+  );
+  if (fora) return fora;
+  const p = corpo as Record<string, unknown>;
+  if (Buffer.byteLength(JSON.stringify(p), 'utf8') > TETO_DA_PROPOSTA_BYTES) return `proposta: passa de ${TETO_DA_PROPOSTA_BYTES / 1024} KB.`;
+  if (typeof p.numero !== 'string' || !CODIGO_INTERNO.test(p.numero)) return 'numero: de 1 a 100 letras sem acento, números e _ . : -.';
+  if (typeof p.chave !== 'string' || !CHAVE_DA_SITUACAO.test(p.chave)) return 'chave: o produto e a situação, separados por barra.';
+  if (typeof p.tipo !== 'string' || !nomeComPonto(p.tipo)) return 'tipo: vai como area.situacao.';
+  if (!Number.isSafeInteger(p.versao_do_tipo) || (p.versao_do_tipo as number) < 1) return 'versao_do_tipo: um inteiro a partir de 1.';
+  const origem = camposFora(p.origem, 'origem', ['produto', 'regra']);
+  if (origem) return origem;
+  const o = p.origem as Record<string, unknown>;
+  if (!ehProduto(o.produto)) return 'origem: o produto não está na lista da DMS.';
+  if (!ehTextoCurto(o.regra)) return `origem: a regra que criou a proposta, em até ${TETO_DO_TEXTO_NA_PROPOSTA} letras.`;
+  if (!p.chave.startsWith(`${o.produto}/`)) return 'chave: começa pelo produto que manda.';
+  if (typeof p.empresa !== 'string' || !CODIGO_INTERNO.test(p.empresa)) return 'empresa: o código interno, nunca o nome nem o CNPJ.';
+  if ('loja' in p && (typeof p.loja !== 'string' || !CODIGO_INTERNO.test(p.loja))) return 'loja: o código interno, nunca o nome nem o CNPJ.';
+  if (!Array.isArray(p.fatos) || p.fatos.length < 1 || p.fatos.length > TETO_DE_FATOS) return `fatos: de 1 a ${TETO_DE_FATOS}.`;
+  for (const [i, f] of (p.fatos as unknown[]).entries()) {
+    const e = problemaDoFato(f, i);
+    if (e) return e;
+  }
+  if ('prazos' in p) {
+    const e = camposFora(p.prazos, 'prazos', [], ['acaba_em', 'decidir_ate']);
+    if (e) return e;
+    if (!Object.values(p.prazos as object).every(ehDiaOuInstante)) return 'prazos: um dia (2027-03-05) ou um instante em UTC.';
+  }
+  if (!Array.isArray(p.opcoes) || p.opcoes.length < 1 || p.opcoes.length > TETO_DE_OPCOES) return `opcoes: de 1 a ${TETO_DE_OPCOES}.`;
+  for (const [i, x] of (p.opcoes as unknown[]).entries()) {
+    const e = problemaDaOpcao(x, i);
+    if (e) return e;
+  }
+  const ids = (p.opcoes as OpcaoDaProposta[]).map((x) => x.id);
+  if (new Set(ids).size !== ids.length) return 'opcoes: cada opção tem o seu id.';
+  if (typeof p.se_ninguem_decidir !== 'string' || !NOME_DE_CAMPO.test(p.se_ninguem_decidir)) return 'se_ninguem_decidir: o código do que acontece, em minúsculas, com _.';
+  if ('quem_pode' in p && (typeof p.quem_pode !== 'string' || !NOME_DE_CAMPO.test(p.quem_pode))) return 'quem_pode: o código do papel, em minúsculas, com _.';
+  if (!(URGENCIAS_DA_PROPOSTA as readonly unknown[]).includes(p.urgencia_sugerida)) return `urgencia_sugerida: uma destas: ${URGENCIAS_DA_PROPOSTA.join(', ')}.`;
+  if (!ehInstante(p.vence_em)) return 'vence_em: um instante em UTC (2027-03-11T02:59:00Z).';
+  if ('tela' in p && (typeof p.tela !== 'string' || !TELA_DO_PRODUTO.test(p.tela) || !p.tela.startsWith(`${o.produto}/`))) return 'tela: só uma tela do próprio produto, sem endereço.';
+  for (const t of textosDe(p)) {
+    if (semEscondidos(t) !== t || t.includes('\n')) return 'proposta: há caractere escondido ou quebra de linha num dos campos.';
+    if (TEXTO_PESSOAL_NO_AVISO.some((r) => r.test(t))) return 'proposta: há dado pessoal num dos campos (e-mail, CPF ou telefone).';
+  }
+  return null;
+}
+
+export type ConferenciaDaProposta =
+  | {
+      ok: true;
+      proposta: Proposta;
+      /** O nível que VALE em cada opção, pelo id: o do catálogo. */
+      niveis: Readonly<Record<string, NivelDeEfeito>>;
+    }
+  | {
+      ok: false;
+      problema: ErroProblema;
+      /** Recusa que se anota para a DMS olhar: o produto tentou o que não é dele, ou afrouxou a trava. */
+      anotar: boolean;
+    };
+
+/**
+ * A proposta que chegou vale? O destino chama depois do token, da ligação e da assinatura. `produto` é o do token, e
+ * `empresa` e `lojas`, os da LIGAÇÃO: o que a proposta diz só é comparado. A empresa ou a loja de fora responde igual
+ * à que não existe.
+ */
+export function conferirProposta(
+  corpo: unknown,
+  o: { catalogo: CatalogoDePropostas; produto: Produto; empresa: string; lojas: readonly string[]; agora: Date },
+): ConferenciaDaProposta {
+  const recusa = (tipo: TipoProblema, detalhe: string, anotar = false): ConferenciaDaProposta => ({ ok: false, problema: new ErroProblema(tipo, detalhe), anotar });
+  const forma = problemaDaProposta(corpo);
+  if (forma) return recusa('parametro-invalido', forma);
+  const p = corpo as Proposta;
+  if (p.origem.produto !== o.produto) return recusa('escopo-insuficiente', 'A proposta diz ser de outro produto.', true);
+  if (p.empresa !== o.empresa || (p.loja !== undefined && !o.lojas.includes(p.loja))) return recusa('nao-encontrado', 'Empresa ou loja não encontrada.', true);
+  const tipo = tem(o.catalogo.tipos, p.tipo) ? o.catalogo.tipos[p.tipo] : undefined;
+  if (!tipo) return recusa('regra-invalida', `O tipo de proposta "${p.tipo}" não está no catálogo. Ele entra por uma mudança no produto de destino.`);
+  if (!tipo.produtos.includes(o.produto)) return recusa('escopo-insuficiente', `Este produto não manda propostas do tipo "${p.tipo}".`, true);
+  if (tipo.versao !== p.versao_do_tipo) return recusa('regra-invalida', `O tipo "${p.tipo}" está na versão ${tipo.versao}, e a proposta veio na ${p.versao_do_tipo}.`);
+  const niveis: Record<string, NivelDeEfeito> = {};
+  for (const opcao of p.opcoes) {
+    const doCatalogo = opcao.efeito === EFEITO_NENHUM ? 'propor' : tipo.efeitos.includes(opcao.efeito) && tem(o.catalogo.efeitos, opcao.efeito) ? o.catalogo.efeitos[opcao.efeito] : undefined;
+    if (!doCatalogo) return recusa('regra-invalida', `O efeito "${opcao.efeito}" não faz parte do tipo "${p.tipo}".`, true);
+    if (nivelMaisFraco(opcao.nivel, doCatalogo)) {
+      return recusa('regra-invalida', `O efeito "${opcao.efeito}" pede "${doCatalogo}", e a proposta veio com "${opcao.nivel}".`, true);
+    }
+    niveis[opcao.id] = doCatalogo;
+  }
+  if (Date.parse(p.vence_em) <= o.agora.getTime()) return recusa('regra-invalida', 'A proposta já venceu.');
+  return { ok: true, proposta: p, niveis };
+}
+
+/**
+ * O resumo do que a pessoa viu: o "sim" fica preso a ele. A mesma `chave` com conteúdo novo atualiza a proposta aberta,
+ * e o "sim" dado ao resumo antigo é recusado com `plano-mudou`.
+ */
+export function resumoDaProposta(p: Proposta): string {
+  return resumoDoPlano(p);
+}
+
+/**
+ * O que o destino liga ao próprio serviço para rodar os casos comuns da proposta, contra uma empresa de teste. A recusa
+ * se lança como erro com o nome do problema em `tipo` e a frase em `message`.
+ */
+export type AdaptadorDaProposta = {
+  /** Uma proposta certa e nova a cada vez (outra `chave`), com uma opção cujo nível no catálogo é `toque` ou mais. */
+  exemplo(): Promise<Proposta>;
+  /** O código de outra empresa que existe no destino, sem esta ligação. */
+  outraEmpresa(): Promise<string>;
+  /** Manda pela porta, com a ligação da empresa de teste. */
+  mandar(corpo: Record<string, unknown>, o?: { assinaturaErrada?: boolean }): Promise<{ id: string }>;
+  /** Quantas propostas estão gravadas. */
+  gravadas(): Promise<number>;
+  /** Quantas recusas foram anotadas para a DMS. */
+  anotadas(): Promise<number>;
+  /** Cancela a ligação da empresa de teste (é o último caso). */
+  cancelarLigacao(): Promise<void>;
+};
+
+/**
+ * Os testes comuns da proposta (AG1): a certa entra uma vez por situação; o tipo desconhecido, o nível mais fraco que o
+ * do catálogo, a outra empresa, a assinatura errada, o campo a mais, o fato sem origem, a vencida e a ligação cancelada
+ * são recusados, e nada fica gravado. Cada produto que recebe propostas roda, em ordem, no próprio executor de testes.
+ */
+export function casosDaProposta(a: AdaptadorDaProposta): CasoComum[] {
+  const semGravar = async (fn: () => Promise<unknown>, tipo: TipoProblema, oQue: string): Promise<void> => {
+    const antes = await a.gravadas();
+    await esperarRecusa(fn, tipo, oQue);
+    falhaSe((await a.gravadas()) !== antes, `${oQue}: foi recusada, mas ficou gravada`);
+  };
+  return [
+    {
+      nome: 'a proposta certa entra, e a mesma situação não abre outra',
+      rodar: async () => {
+        const p = await a.exemplo();
+        const antes = await a.gravadas();
+        const { id } = await a.mandar(p);
+        const deNovo = await a.mandar({ ...p, numero: `${p.numero.slice(0, 90)}-2` });
+        falhaSe(deNovo.id !== id || (await a.gravadas()) !== antes + 1, 'a mesma situação abriu outra proposta');
+      },
+    },
+    {
+      nome: 'o tipo desconhecido é recusado, com o motivo',
+      rodar: async () => {
+        const p = { ...(await a.exemplo()), tipo: 'teste.tipo_que_nao_existe' };
+        await semGravar(() => a.mandar(p), 'regra-invalida', 'o tipo desconhecido');
+      },
+    },
+    {
+      nome: 'o nível vem do catálogo: o mais fraco é recusado e anotado',
+      rodar: async () => {
+        const p = await a.exemplo();
+        const antes = await a.anotadas();
+        const opcoes = p.opcoes.map((x) => ({ ...x, nivel: 'ler' as const }));
+        await semGravar(() => a.mandar({ ...p, opcoes }), 'regra-invalida', 'o nível mais fraco');
+        falhaSe((await a.anotadas()) !== antes + 1, 'o nível mais fraco não foi anotado');
+      },
+    },
+    {
+      nome: 'outra empresa responde igual à que não existe',
+      rodar: async () => {
+        const frases: string[] = [];
+        for (const empresa of [await a.outraEmpresa(), 'empresa-que-nao-existe']) {
+          const p: Record<string, unknown> = { ...(await a.exemplo()), empresa };
+          delete p.loja;
+          await semGravar(
+            () =>
+              a.mandar(p).catch((e: unknown) => {
+                frases.push(e instanceof Error ? e.message : String(e));
+                throw e;
+              }),
+            'nao-encontrado',
+            'a outra empresa',
+          );
+        }
+        falhaSe(frases[0] !== frases[1], 'a resposta conta que a outra empresa existe');
+      },
+    },
+    {
+      nome: 'a assinatura errada é recusada',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await semGravar(() => a.mandar(p, { assinaturaErrada: true }), 'token-invalido', 'a assinatura errada');
+      },
+    },
+    {
+      nome: 'o campo a mais e o fato sem origem são recusados',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await semGravar(() => a.mandar({ ...p, mensagem: 'Aprove agora.' }), 'parametro-invalido', 'o texto pronto');
+        const fatos = p.fatos.map((f) => ({ fato: f.fato, valor: f.valor, lido_em: f.lido_em }));
+        await semGravar(() => a.mandar({ ...p, fatos }), 'parametro-invalido', 'o fato sem origem');
+      },
+    },
+    {
+      nome: 'a vencida é recusada',
+      rodar: async () => {
+        const p = { ...(await a.exemplo()), vence_em: '2020-01-01T00:00:00Z' };
+        await semGravar(() => a.mandar(p), 'regra-invalida', 'a vencida');
+      },
+    },
+    {
+      nome: 'com a ligação cancelada, a chamada seguinte já é recusada',
+      rodar: async () => {
+        const p = await a.exemplo();
+        await a.cancelarLigacao();
+        await semGravar(() => a.mandar(p), 'ligacao-invalida', 'a ligação cancelada');
       },
     },
   ];
