@@ -11703,3 +11703,47 @@ num banco descartável com as 67 migrations; os tipos da API e do console e o bu
 código antigo, uma troca por vez no resumo: sem o filtro novo, sem o "com o treino ligado" e com `>` no lugar de `>=` —
 o teste falha nas três. A do "ligado" só caiu depois que o teste do desligar ganhou o reenvio de um lanche que a regra
 decidiu antes (a rota grava a chegada de novo e a marca fica).
+
+## 22/12/2026 · B3: o balcão no KDS — o pedido sai da bancada no pronto e a bebida sem ficha não segura (correção; ERR-184; sem migration)
+
+**O que aconteceu:** na noite de 21/12 a loja-piloto passou a lançar o balcão pelo caixa do Regem, e o KDS passou a ter
+todos os pedidos: 270 da tarde de 21/12 às 06h de 22/12 (214 do balcão pelo caixa, 27 do delivery pelo Cardápio, 10 do
+balcão pelo Cardápio, 9 do Anota AI, 6 do iFood, 2 da 99, 1 da mesa e 1 do totem), com o "Pronto" marcado de verdade
+(mediana de 502 s). O agente subiu 150 lanches e a regra confirmou sozinho **1** (ERR-184). A regra olhava, em média,
+32,4 pedidos abertos por lanche.
+
+**Por quê** (a prova com a noite real: os 150 corpos que o agente mandou, gerados no PC da loja sem as imagens, e a fila
+da noite lida do Regem, passados pelo caminho da regra — `filaParaOAgente` → `pedidosParaGuardar` → `lancheParaARegra`
+→ `treinoAutomatico`):
+- o pedido contava aberto até o entregue (ou 60 min). O do balcão termina no "Pronto" e quase nunca é marcado como
+  entregue: cada um ficava aberto os 60 min, e o lanche tinha sempre "mais de um" pedido que cabia;
+- a fila tirava só o produto que não passa pela cozinha. Nessa loja o Regem manda tudo ao KDS (os 79 produtos da base
+  com "vai para a produção"), e a bebida, a batata, o milk-shake e o molho, sem ficha, viravam "item sem ficha" e
+  seguravam o confirmar: na janela até o pronto, 58 lanches ficaram assim (a batata com cheddar grande segurou 125 vezes,
+  a Coca 1,5 L 91).
+
+**A correção** (só a regra da nuvem; sem tela, sem migration, sem pacote novo da loja):
+- **o pedido sai da bancada no pronto**: a fila do treino conta o pedido até o primeiro entre o pronto e a saída — o que
+  nunca ficou pronto nem saiu, 60 min, como antes (BA-5). A gaveta da pessoa (B1) usa a mesma consulta e NÃO muda: segue
+  até a saída, com a etapa de cada pedido, como o contrato `pedidos-abertos-no-kds.json` e o protótipo da B1 definiram
+  (lá o pronto ainda aparece, marcado "pronto"); mudar a gaveta seria mudar a tela, com protótipo antes;
+- **o produto sem ficha numa categoria sem lanche não segura**: sai da fila como a lata que não passa pela cozinha. A
+  categoria "tem lanche" se algum produto dela tem pão na ficha, é combo, ou tem uma opção que é um lanche. O sem ficha
+  na categoria dos lanches (o trio kids) e o combo sem ficha continuam segurando; a base sem categorias (planilha) fica
+  como antes.
+
+**Decisão:** as duas juntas. Só a categoria, sem o pronto, dava confirmação ERRADA (o lanche das 20:24 ia sozinho para
+um pedido pronto às 19:48). Também medido e NÃO adotado: tirar todo produto sem ficha (8 sozinhos, mas o trio kids e os
+combos deixam de segurar), dar 2 ou 5 min além do pronto (5 e 4 sozinhos: mais pedidos na gaveta, nenhum ganho), só os
+pedidos do balcão (11–12, mas tira o delivery sem saber se ele é montado em outra bancada) e só os de senha ímpar (a
+divisão do KDS não ficou ligada a noite toda e o Farol não sabe quando liga: de 55 a 64 "nenhum cabe").
+
+**O ganho medido** (a mesma noite, pela cópia de trabalho do ramo): **1 → 6** confirmados sozinhos de 150, e os pedidos
+que a regra olha por lanche, de 32,4 → 6,9. Os 6, conferidos um a um: o pedido entrou 2 a 5 min antes do lanche e ficou pronto 1 a 8
+min depois (um seguia aberto, o da mesa). O que segue segurando é da leitura e da noite, não da fila: 38 "sem
+ingrediente" (só o pão visto), 23 "nenhum cabe" e 45 "mais de um" (muitos trios iguais ao mesmo tempo).
+
+**Próximo passo proposto (não feito):** o lado da bancada. A loja dividiu o KDS em par e ímpar, e a câmera de hoje vê a
+bancada do ímpar. Para o Farol usar isso: o Regem mandar na fila o lado de cada pedido (a paridade da senha, sem a
+senha), o Regem saber quando a divisão está ligada (hoje só a tela do KDS sabe) e, no console, "esta câmera = lado
+ímpar" — com protótipo antes.

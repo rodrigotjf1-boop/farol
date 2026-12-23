@@ -27,11 +27,12 @@ import { criarApp } from '../src/app.js';
 import { fnv1a } from '../src/bancada/passos-puros.js';
 import { AUDITORIA_UM_EM } from '../src/bancada/regra-da-bancada.js';
 import type { LeituraDaCozinha } from '../src/cozinha-guardada.js';
-import { contarBase, impressaoDaBase, type Base } from '../src/fichas.js';
+import { contarBase, impressaoDaBase, type Base, type Produto } from '../src/fichas.js';
 import {
   combosDaBase,
   decidirPeloFarol,
   filaValeParaOLanche,
+  foraDaBancada,
   lancheParaARegra,
   resumoDaNoite,
   TIRADO_PELO_FAROL,
@@ -138,6 +139,45 @@ describe('o treino automático (B3): a fila que vale, os combos e o lanche como 
       return resto as EtapaLida;
     });
     assert.equal((await lancheParaARegra(semBanco, 'loja', fichas, { ...recebido, etapas: semMetades })).porPassos, false);
+  });
+
+  it('o que não é lanche da bancada: a lata, e o produto sem ficha numa categoria sem lanche (a noite real de 21/12)', async () => {
+    const b = JSON.parse(JSON.stringify(BASE)) as Base;
+    const xb = b.produtos.find((p) => p.nome === 'X-Burger')!;
+    const semFicha = (id: string, nome: string, categoria: string | null, mais: Partial<Produto> = {}): Produto => ({
+      ...xb,
+      id,
+      nome,
+      categoria,
+      ficha: null,
+      combo: [],
+      adicionais: [],
+      cozinha: true,
+      ...mais,
+    });
+    const lancheNaOpcao = [{ nome: 'O lanche', tipo: 'adicionar' as const, opcoes: [{ id: null, nome: 'X-Burger - com bacon', codigo: null, efeito: { tipo: 'nada' as const } }] }];
+    b.produtos.push(
+      // na loja em que o Regem manda tudo ao KDS, a bebida, o sorvete e a porção "passam pela cozinha", sem ficha
+      semFicha('coca', 'Coca-Cola 1,5 L', 'Bebidas'),
+      semFicha('shake', 'Milk-shake 500 ml', 'Sorvetes'),
+      semFicha('porcao', 'Batata com cheddar', 'Porções'),
+      // sem ficha, na categoria do X-Burger: pode ser o lanche que a câmera vê
+      semFicha('kids', 'Trio kids', 'Burgers'),
+      // o combo que escolhe o lanche na opção, e o outro combo da mesma categoria, sem lanche nas opções
+      semFicha('familia', 'Combo família', 'Combos', { adicionais: lancheNaOpcao }),
+      semFicha('dois', 'Dois burgers + batata', 'Combos'),
+      // a porção com ficha (sem pão) não é "sem ficha": a regra a lê pela ficha, como antes
+      { ...semFicha('aneis', 'Anéis de cebola', 'Porções'), ficha: { id: 'f-aneis', nome: 'Anéis de cebola', ingredientes: [{ ...xb.ficha!.ingredientes[1]!, nome: 'Cebola empanada' }] } },
+    );
+    assert.deepEqual(foraDaBancada(b).map((p) => p.nome), ['Refrigerante lata', 'Coca-Cola 1,5 L', 'Milk-shake 500 ml', 'Batata com cheddar']);
+    const semBanco = { query: async () => ({ rows: [] }) } as unknown as pg.Pool;
+    const recebido: LancheRecebido = { gravacao: 'g', chave: 'c', abertoEm: null, fechouEm: null, etapas: POR_PASSOS.lanche.etapas, pecas: null, quadros: 2 };
+    const d = await lancheParaARegra(semBanco, 'loja', { base: b, invisiveis: new Set(['sal']) }, recebido);
+    assert.deepEqual(d.foraDaCozinha?.map((p) => p.id), foraDaBancada(b).map((p) => p.id));
+    // a planilha, sem categorias: tudo cai na categoria dos lanches — só a lata fica de fora, como antes
+    const semCategorias = { ...b, produtos: b.produtos.map((p) => ({ ...p, categoria: null })) };
+    assert.deepEqual(foraDaBancada(semCategorias).map((p) => p.nome), ['Refrigerante lata']);
+    assert.deepEqual(foraDaBancada(null), []);
   });
 });
 
@@ -444,6 +484,49 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     const l = await doLanche(r.json().lancheId);
     assert.deepEqual([l.pelo_farol, l.pelo_farol_detalhe.motivo, l.pelo_farol_detalhe.numeros], ['para_voce', 'mais_de_um', [41, 43]]);
     await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = any($2::text[])', [lojaId, [`p-${marca}-3`, `p-${marca}-4`]]);
+  });
+
+  it('o pedido que ficou PRONTO antes do começo do lanche já saiu da bancada (a noite real de 21/12, o balcão no KDS)', async () => {
+    // o lanche começa às 20:12:37; o #41 (X-Burger, 20:10) segue aberto; o #49 (X-Burger, 20:05) nunca é marcado como entregue
+    const id = `p-${marca}-pronto`;
+    await pedido(id, 49, 'X-Burger', 21, '20:05:00');
+    try {
+      const pronto = (hora: string | null) =>
+        pool.query(`update pedido_da_cozinha set etapa = $3, pronto_em = $4 where loja_id = $1 and regem_pedido_id = $2`, [
+          lojaId,
+          id,
+          hora ? 'pronto' : 'preparo',
+          hora ? `2026-10-21T${hora}-03:00` : null,
+        ]);
+      const decide = async (prefixo: string) => {
+        const r = await mandar(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, prefixo), { etapas: comQueijo }));
+        assert.equal(r.statusCode, 201, r.body);
+        const l = await doLanche(r.json().lancheId);
+        return [l.pelo_farol, l.pelo_farol_detalhe.motivo ?? null, l.pelo_farol_detalhe.numeros ?? null, l.pelo_farol_detalhe.alvo?.numero ?? null];
+      };
+      // pronto 37 s antes do começo: fora da fila do treino — só o #41 bate
+      await pronto('20:12:00');
+      assert.deepEqual(await decide('pronto-antes'), ['sozinho', null, null, 41]);
+      // a gaveta da pessoa (B1) não muda: até a saída, com o pronto marcado
+      const gaveta = await app.inject({
+        method: 'GET',
+        url: `/v1/lojas/${lojaId}/cozinha/abertos?em=${encodeURIComponent('2026-10-21T20:12:37-03:00')}`,
+        headers: { cookie },
+      });
+      assert.equal(gaveta.statusCode, 200, gaveta.body);
+      assert.deepEqual(
+        gaveta.json().pedidos.map((p: { numero: number; etapa: string }) => [p.numero, p.etapa]),
+        [[49, 'pronto'], [41, 'preparo']],
+      );
+      // pronto depois do começo: estava sendo feito — os dois batem (na ordem de entrada)
+      await pronto('20:14:00');
+      assert.deepEqual(await decide('pronto-depois'), ['para_voce', 'mais_de_um', [49, 41], null]);
+      // sem pronto e sem entregue: aberto (até os 60 min de sempre)
+      await pronto(null);
+      assert.deepEqual(await decide('sem-pronto'), ['para_voce', 'mais_de_um', [49, 41], null]);
+    } finally {
+      await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = $2', [lojaId, id]);
+    }
   });
 
   it('a fila lê a base: o combo pelo que leva, a lata fora da cozinha, e o item desconhecido segura', async () => {

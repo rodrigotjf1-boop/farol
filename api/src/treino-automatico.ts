@@ -28,12 +28,13 @@
 
 import type pg from 'pg';
 
+import { ehPao } from './bancada/passos-puros.js';
 import { treinoAutomatico, type ComboDaBase, type DecisaoDoTreino, type LancheDoTreino } from './bancada/regra-da-bancada.js';
 import type { FichasDaLoja } from './conferencia-do-lanche.js';
 import { pedidosAbertos, type LeituraDaCozinha } from './cozinha-guardada.js';
 import { estudarFichas } from './estudo-das-fichas.js';
 import { lerBase, type Base } from './fichas.js';
-import { ingredientesDaBase } from './ingredientes.js';
+import { chaveDoIngrediente, ingredientesDaBase } from './ingredientes.js';
 import { outrosNomesDaLoja } from './outros-nomes.js';
 import { familiasDoEstudo, ondeCadaIngredienteEntra } from './para-rever.js';
 import type { EtapaLida } from './treino.js';
@@ -138,8 +139,32 @@ export async function lancheParaARegra(c: pg.Pool | pg.PoolClient, lojaId: strin
     naoSeVe: [...fichas.invisiveis],
     combos: combosDaBase(fichas.base),
     // a lata aberta no KDS não é lanche nenhum: não segura o "sozinho" como o item que a base não conhece
-    foraDaCozinha: (fichas.base?.produtos ?? []).filter((p) => !p.cozinha).map((p) => ({ id: p.id, nome: p.nome })),
+    foraDaCozinha: foraDaBancada(fichas.base),
   };
+}
+
+/**
+ * O que a base conhece e não é lanche da bancada: não segura o "sozinho" como o item que a base não conhece (B3, a prova
+ * com a noite real de 21/12/2026 — a primeira com o balcão no KDS). É o que a base diz que não passa pela cozinha (a lata)
+ * e o produto SEM ficha numa categoria sem lanche nenhum: nenhum produto dela tem ficha com pão, leva um combo pela
+ * composição ou oferece um lanche nas opções (a bebida, o sorvete, a porção, o molho). Na loja em que o Regem manda tudo
+ * para o KDS, a Coca, o milk-shake e a batata chegavam "passando pela cozinha" e seguravam quase todo lanche, como se
+ * pudessem ser qualquer lanche. O produto sem ficha numa categoria de lanche — o trio kids sem ficha, o combo que escolhe
+ * o lanche na opção e os outros combos da mesma categoria — continua segurando: pode ser o lanche que a câmera vê. A loja
+ * sem categorias (a planilha) fica toda numa categoria só, a dos lanches: nada muda nela.
+ */
+export function foraDaBancada(base: Base | null): Array<{ id: string; nome: string }> {
+  const produtos = base?.produtos ?? [];
+  const temPao = (p: (typeof produtos)[number]) => !!p.ficha?.ingredientes.some((i) => ehPao(i.nome));
+  const lanches = new Set(produtos.filter(temPao).map((p) => chaveDoIngrediente(p.nome)));
+  // "Numero 07 - Bacon": o nome antes do " - " é o do lanche (como a fila do treino lê as opções)
+  const ehLanche = (nome: string) => lanches.has(chaveDoIngrediente(nome)) || lanches.has(chaveDoIngrediente(nome.split(/\s+-\s+/)[0]!));
+  const deLanche = new Set(
+    produtos
+      .filter((p) => temPao(p) || p.combo.length > 0 || p.adicionais.some((g) => g.opcoes.some((o) => ehLanche(o.nome))))
+      .map((p) => p.categoria),
+  );
+  return produtos.filter((p) => !p.cozinha || (!p.ficha && !deLanche.has(p.categoria))).map((p) => ({ id: p.id, nome: p.nome }));
 }
 
 /** B3: os combos da base e o que cada um leva (pelos nomes da base; o produto que sumiu da base fica pelo nome gravado). */
@@ -167,9 +192,10 @@ export async function decidirPeloFarol(pool: pg.Pool, lojaId: string, lanche: La
   const fichas = await fichasDaLoja(pool, lojaId);
   const d = await lancheParaARegra(pool, lojaId, fichas, lanche);
   const em = lanche.abertoEm ?? lanche.fechouEm;
-  // a fila do começo do lanche, com o pedido que entrou logo depois (B3-3); ela vale se a nuvem leu depois disso tudo
+  // a fila do começo do lanche, com o pedido que entrou logo depois (B3-3) e sem o que já ficou pronto (ERR-184); ela
+  // vale se a nuvem leu depois disso tudo
   const ate = em ? new Date(Date.parse(em) + TREINO_AUTOMATICO.entradaDepoisDoComecoS * 1000) : null;
-  const fila = em ? await pedidosAbertos(pool, lojaId, new Date(em), ate!) : null;
+  const fila = em ? await pedidosAbertos(pool, lojaId, new Date(em), ate!, { ateOPronto: true }) : null;
   const fechou = em ? new Date(Math.max(Date.parse(lanche.fechouEm ?? em), ate!.getTime())) : null;
   const vale = !!fila && filaValeParaOLanche(fila.leitura, new Date(em!), fechou!);
   return { fichas, regra: treinoAutomatico(d, vale ? fila.pedidos : []), semFila: !vale, em, leitura: fila?.leitura ?? null };
