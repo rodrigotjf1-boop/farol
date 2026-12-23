@@ -464,12 +464,19 @@ function itemAberto(bruto: unknown): ItemAberto | null {
  * O que nunca saiu deixa de contar 60 min depois de entrar (BA-5). Na ordem de entrada. `entrouAte` (o treino
  * automático, B3) aceita também o que entrou um pouco DEPOIS do instante: a cozinha às vezes começa o lanche antes de o
  * pedido aparecer no KDS — ficar de fora dava o "sozinho" ao outro pedido (a prova com a noite real de 16/12).
+ *
+ * `ateOPronto` (só o treino automático): o pedido sai da BANCADA no pronto — o que vem primeiro entre ele e a saída. A
+ * noite real de 21/12/2026, a primeira com o balcão no KDS: o pedido do balcão termina no pronto e quase nunca é marcado
+ * como entregue; contar até a saída deixava cada um aberto os 60 min (32 pedidos por lanche, em média, em vez de 7) e,
+ * com a bebida fora, o lanche das 20:24 casava sozinho com um pedido pronto desde 19:48 (ERR-184). A gaveta da pessoa
+ * (B1, `contratos/pedidos-abertos-no-kds.json`) segue até a saída, com a etapa de cada um: lá, o pronto ainda aparece.
  */
 export async function pedidosAbertos(
   pool: pg.Pool,
   lojaId: string,
   em: Date,
   entrouAte: Date = em,
+  { ateOPronto = false }: { ateOPronto?: boolean } = {},
 ): Promise<{ pedidos: PedidoAberto[]; leitura: LeituraDaCozinha }> {
   const [abertos, leitura] = await Promise.all([
     pool.query<{
@@ -490,9 +497,10 @@ export async function pedidosAbertos(
         where loja_id = $1
           and entrou_em <= $4::timestamptz
           and entrou_em > $2::timestamptz - make_interval(days => 1)
-          and coalesce(saiu_em, cancelado_em, entrou_em + make_interval(mins => $3)) > $2::timestamptz
+          and coalesce(case when $5::boolean then least(pronto_em, saiu_em) end, saiu_em, cancelado_em,
+                       entrou_em + make_interval(mins => $3)) > $2::timestamptz
         order by entrou_em, regem_pedido_id`,
-      [lojaId, em.toISOString(), COZINHA.semSaidaMin, (entrouAte > em ? entrouAte : em).toISOString()],
+      [lojaId, em.toISOString(), COZINHA.semSaidaMin, (entrouAte > em ? entrouAte : em).toISOString(), ateOPronto],
     ),
     pool.query<{ ligada: boolean; guardando_desde: Date | null; lida_em: Date | null; desfecho: LeituraDaCozinha['desfecho'] }>(
       `select exists (select 1 from regem_loja r where r.loja_id = $1 and r.acesso_tirado_em is null) as ligada,
