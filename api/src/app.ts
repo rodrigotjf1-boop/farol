@@ -40,6 +40,7 @@ import { rotasDaCozinhaGuardada } from './rotas/cozinha-guardada.js';
 import { rotasDaFilaDaCozinha } from './rotas/fila-da-cozinha.js';
 import { rotasDeLojas } from './rotas/lojas.js';
 import { rotasDeMarcar } from './rotas/marcar.js';
+import { rotasDosPedidosDaBancada } from './rotas/pedidos-da-bancada.js';
 import { rotasDoTreino } from './rotas/treino.js';
 import { rotasDeOrcamento } from './rotas/orcamento.js';
 import { rotasDeAnalises } from './rotas/analises.js';
@@ -215,6 +216,7 @@ export function criarApp(
   rotasDeIngredientes(app, pool);
   rotasDaBaseNaLoja(app, pool);
   rotasDoTreino(app, pool);
+  rotasDosPedidosDaBancada(app, pool);
   rotasDeMarcar(app, pool);
   const cofreDoBalcao = opcoes.balcao ? opcoes.balcao.cofre : regem.chave;
   rotasDoBalcao(app, pool, { cofre: cofreDoBalcao });

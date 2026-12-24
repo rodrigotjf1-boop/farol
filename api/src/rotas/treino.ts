@@ -274,6 +274,7 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
 
     // B3: o treino automático (ligado na loja) decide pela fila e pelas fichas, ANTES da transação, pelo pool (V136)
     const peloFarol = await decidirPeloFarol(pool, agente.lojaId, {
+      pontoId: lido.gravacao.pontoId,
       gravacao: lido.gravacao.chave,
       chave: lido.lanche.chave,
       abertoEm: lido.lanche.abertoEm,

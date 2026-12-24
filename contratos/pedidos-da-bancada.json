@@ -1,0 +1,87 @@
+{
+  "sobre": "Os pedidos desta bancada (migration 069; o protótipo mockups/farol-pedidos-da-bancada.html, decisões PB-1 a PB-9). A câmera filma UMA bancada, e a fila do Regem traz os pedidos de todas: a diretoria diz, por câmera, os KDS em que a bancada toca em \"Pronto\", em que dias e, com a tela dividida em pares e ímpares, de que lado. O treino automático compara o lanche só com os pedidos que ficaram prontos ali, pela hora do \"Pronto\" do KDS escolhido.",
+  "autenticacao": "a sessão do console (cookie). Vê quem confere o treino: diretoria, gerência e supervisão (podeAcompanhar). Muda só a diretoria (PB-6). Só a loja da própria conta.",
+  "estado": {
+    "rota": "GET /v1/lojas/:id/treino/bancada",
+    "campos": {
+      "kds": "os KDS da loja, como o Regem mandou, e no fim os da escolha que ele não manda mais (ativo: false). NULO = o Regem ainda não mandou a lista: não há o que escolher",
+      "kds[].naUltimaNoite": "quantos pedidos ficaram prontos nele na última noite que terminou (a conta é a da regra)",
+      "kds[].nosUltimosDias": "nos últimos 7 dias. Zero = \"sem pedido nos últimos 7 dias\"",
+      "ladoChega": "algum pedido guardado já veio com o lado da tela dividida: o Regem da loja já manda",
+      "cameras": "as câmeras que mandam lanche, ou que já têm escolha",
+      "cameras[].escolha": "dias: 1 = segunda … 7 = domingo; lado: todos, par ou impar. Vazia = compara com todos os pedidos da loja",
+      "cameras[].mudouEm": "volta igual no PUT: é por ele que a API sabe se alguém mudou no meio. Nulo = ninguém escolheu ainda",
+      "regra": "os números da regra com a escolha, para o texto do cartão"
+    },
+    "resposta": {
+      "podeMudar": true,
+      "kds": [
+        { "id": "0b1c2d3e-4f50-4617-a829-3a4b5c6d7e8f", "nome": "Montagem", "ativo": true, "naUltimaNoite": 214, "nosUltimosDias": 1310 },
+        { "id": "1c2d3e4f-5061-4728-b93a-4b5c6d7e8f90", "nome": "Montagem delivery", "ativo": true, "naUltimaNoite": 96, "nosUltimosDias": 604 },
+        { "id": "2d3e4f50-6172-4839-8a4b-5c6d7e8f9001", "nome": "Chapa antiga", "ativo": false, "naUltimaNoite": 0, "nosUltimosDias": 0 }
+      ],
+      "ladoChega": false,
+      "cameras": [
+        {
+          "pontoId": "3e4f5061-7283-494a-9b5c-6d7e8f900112",
+          "nome": "Bancada de montagem",
+          "canal": 4,
+          "escolha": [
+            { "kdsId": "0b1c2d3e-4f50-4617-a829-3a4b5c6d7e8f", "nome": "Montagem", "dias": [1, 2, 3, 4, 5, 6, 7], "lado": "impar" },
+            { "kdsId": "1c2d3e4f-5061-4728-b93a-4b5c6d7e8f90", "nome": "Montagem delivery", "dias": [1, 2, 3, 4], "lado": "todos" }
+          ],
+          "mudouEm": "2026-12-24T00:10:00.000Z",
+          "mudouPor": "Marina"
+        }
+      ],
+      "regra": { "prontoAntesS": 30, "prontoDepoisS": 30, "viradaDaNoiteH": 6 }
+    }
+  },
+  "salvar": {
+    "rota": "PUT /v1/lojas/:id/treino/bancada/:pontoId",
+    "sobre": "a escolha INTEIRA (o KDS que não vem sai dela); o nome não vai: ele é o que o Regem deu. Vale para os lanches que chegarem depois",
+    "pergunta": {
+      "escolha": [
+        { "kdsId": "0b1c2d3e-4f50-4617-a829-3a4b5c6d7e8f", "dias": [1, 2, 3, 4, 5, 6, 7], "lado": "impar" }
+      ],
+      "mudouEm": null
+    },
+    "resposta": {
+      "camera": {
+        "pontoId": "3e4f5061-7283-494a-9b5c-6d7e8f900112",
+        "nome": "Bancada de montagem",
+        "canal": 4,
+        "escolha": [{ "kdsId": "0b1c2d3e-4f50-4617-a829-3a4b5c6d7e8f", "nome": "Montagem", "dias": [1, 2, 3, 4, 5, 6, 7], "lado": "impar" }],
+        "mudouEm": "2026-12-24T00:10:00.000Z",
+        "mudouPor": "Marina"
+      }
+    }
+  },
+  "mudouNoMeio": {
+    "status": 409,
+    "sobre": "alguém salvou depois de esta tela ler: nada foi gravado, e a escolha de agora vem junto",
+    "resposta": {
+      "erro": "mudou_no_meio",
+      "mensagem": "outra pessoa mudou a escolha desta bancada enquanto você mexia",
+      "camera": "a câmera, como em \"salvar\""
+    }
+  },
+  "doLanche": {
+    "rota": "GET /v1/lojas/:id/treino/lanches/:lancheId/pedidos",
+    "sobre": "a lista de quem confere (PB-8). Nada vem escolhido só pela hora",
+    "campos": {
+      "pedidos": "os abertos no KDS no começo do lanche, na ordem de entrada: a lista de sempre (cada um como em pedidos-abertos-no-kds.json)",
+      "prontos": "os que ficaram prontos nesta bancada até 90 s antes ou depois do fim do lanche: o mais perto primeiro, e os da bancada ao lado (a tela dividida, do outro lado) no fim. NULO = a câmera não tem escolha, ou o Regem não disse o caminho dos pedidos: a tela segue com a lista de sempre",
+      "prontos[].segundos": "do fim do lanche ao \"Pronto\" na bancada; negativo = antes",
+      "prontos[].onde": "aqui ou ao_lado",
+      "prontos[].lado": "com a tela dividida: par ou impar. Nulo = tela inteira, ou o Regem não disse"
+    },
+    "resposta": {
+      "em": "2026-10-21T23:12:37.000Z",
+      "fechouEm": "2026-10-21T23:15:47.000Z",
+      "leitura": { "ligada": true, "guardandoDesde": "2026-10-21T21:00:00.000Z", "lidaEm": "2026-10-22T06:00:00.000Z", "desfecho": "lida" },
+      "pedidos": [{ "veja": "pedidos-abertos-no-kds.json" }],
+      "prontos": [{ "pedido": { "veja": "pedidos-abertos-no-kds.json" }, "onde": "aqui", "segundos": 8, "lado": "impar" }]
+    }
+  }
+}
