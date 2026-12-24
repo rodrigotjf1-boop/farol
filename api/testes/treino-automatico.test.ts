@@ -4,12 +4,17 @@
 //   - o cartão: quem vê, quem liga (a diretoria), a loja sem o pacote novo (409), o resumo da noite — desta vez: o que
 //     chegou depois de ligar, também a noite guardada que sobe logo depois (ERR-181);
 //   - a loja pergunta quantos lanches mandar (`contratos/envio-do-treino.json`), e a pergunta fica anotada;
-//   - ligado, o lanche que bate com UM pedido aberto na fila guardada é conferido pelo Farol, pelo mesmo caminho da
-//     pessoa, sem pessoa; o confirmado sozinho fica fora das contas, da meta, das sugestões e dos conferidos que descem
-//     (B3-6) — e a pessoa que confere de novo faz dele um "revisto", que volta a contar;
+//   - ligado, o lanche que bate com UM dos pedidos que ficaram prontos no KDS logo depois dele (ERR-185: do fim do lanche
+//     até 90 s, as duas pontas) é conferido pelo Farol, pelo mesmo caminho da pessoa, sem pessoa; o confirmado sozinho fica
+//     fora das contas, da meta, das sugestões e dos conferidos que descem (B3-6) — e a pessoa que confere de novo faz dele
+//     um "revisto", que volta a contar;
+//   - a leitura que serve em lanches demais da noite fica para a pessoa: pode ser coincidência (ERR-185);
+//   - a regra ficou mais exigente: o que a anterior confirmou sozinha passa pela de agora, e o que não passa volta para a
+//     pessoa e deixa de ensinar;
 //   - dois pedidos com o mesmo lanche: para a pessoa, com os números; 1 em 20 dos que passam também (o sorteio);
 //   - sem a fila da noite: a amostra para a pessoa, o resto pulado e sem as fotos, e o reenvio não o traz de volta;
-//   - a fila só vale com a loja ligada ao Regem, guardada desde antes do começo e lida depois do minuto de entrada;
+//   - a fila só vale com a loja ligada ao Regem, guardada desde antes do começo e lida depois do último instante em que o
+//     pedido do lanche ainda podia ficar pronto;
 //   - a conferência que a regra montou e não passa fica para a pessoa, com o porquê;
 //   - o que espera a pessoa há mais de 7 dias sai, sem as fotos; o que a pessoa pulou fica na lista (e o reenvio não o
 //     decide de novo); o que chegou com o treino desligado nunca sai.
@@ -34,7 +39,9 @@ import {
   filaValeParaOLanche,
   foraDaBancada,
   lancheParaARegra,
+  REGRA_DO_TREINO,
   resumoDaNoite,
+  reverOsConfirmados,
   TIRADO_PELO_FAROL,
   tirarOsQueEsperamDemais,
   TREINO_AUTOMATICO,
@@ -44,6 +51,22 @@ import { lerLancheDeTreino, type EtapaLida } from '../src/treino.js';
 
 const ler = (arquivo: string) => JSON.parse(readFileSync(new URL(`../../contratos/${arquivo}`, import.meta.url), 'utf8'));
 const BASE = (ler('fichas-da-loja.json') as { resposta: { base: Base } }).resposta.base;
+/** A base da loja do teste: a do contrato e o X-Frango — o blend e o queijo que o Farol viu não cabem nele. */
+const BASE_DA_LOJA = ((): Base => {
+  const b = JSON.parse(JSON.stringify(BASE)) as Base;
+  const xb = b.produtos.find((p) => p.nome === 'X-Burger')!;
+  const [pao, , queijo, cebola] = xb.ficha!.ingredientes;
+  b.produtos.push({
+    ...xb,
+    id: randomUUID(),
+    nome: 'X-Frango',
+    codigo: null,
+    variacoes: [],
+    adicionais: [],
+    ficha: { ...xb.ficha!, id: randomUUID(), nome: 'X-Frango', ingredientes: [pao!, { ...queijo!, nome: 'Frango grelhado' }, cebola!] },
+  });
+  return b;
+})();
 const ENVIO = ler('envio-do-treino.json') as {
   rota: string;
   chaves: string[];
@@ -215,12 +238,16 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
   const doLanche = async (id: string) =>
     (await pool.query('select situacao, produto, conferido_por, pelo_farol, pelo_farol_detalhe, resposta from treino_lanche where id = $1', [id])).rows[0];
   const quadros = async (id: string) => (await pool.query('select count(*)::int as n from treino_quadro where lanche_id = $1', [id])).rows[0].n as number;
-  /** Um pedido aberto na fila guardada às 20:10 (ou `hora`) da noite `dia`, com um item. */
-  async function pedido(id: string, numero: number, descricao: string, dia = 21, hora = '20:10:00') {
+  /**
+   * Um pedido da fila guardada, com um item: entrou às 20:10 (ou `hora`) da noite `dia` e ficou pronto às 20:16:20 (ou
+   * `pronto`) — 33 s depois de o lanche destes testes fechar (20:15:47).
+   */
+  async function pedido(id: string, numero: number, descricao: string, dia = 21, hora = '20:10:00', pronto = '20:16:20') {
+    const em = (h: string) => `2026-10-${String(dia).padStart(2, '0')}T${h}-03:00`;
     await pool.query(
-      `insert into pedido_da_cozinha (loja_id, regem_pedido_id, numero, origem, canal, consumo, etapa, entrou_em, itens)
-       values ($1, $2, $3, 'pdv', 'balcao', 'local', 'preparo', $4, $5)`,
-      [lojaId, id, numero, `2026-10-${String(dia).padStart(2, '0')}T${hora}-03:00`, JSON.stringify([{ id: `${id}-1`, descricao, quantidade: 1, escolhas: [] }])],
+      `insert into pedido_da_cozinha (loja_id, regem_pedido_id, numero, origem, canal, consumo, etapa, entrou_em, pronto_em, itens)
+       values ($1, $2, $3, 'pdv', 'balcao', 'local', 'pronto', $4, $5, $6)`,
+      [lojaId, id, numero, em(hora), em(pronto), JSON.stringify([{ id: `${id}-1`, descricao, quantidade: 1, escolhas: [] }])],
     );
   }
 
@@ -236,11 +263,16 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     cookie = await entrar(tenantId, `pres-${marca}@e.com`, 'presidente');
     cookieGerente = await entrar(tenantId, `ger-${marca}@e.com`, 'gerente');
     token = await novoAgente(lojaId, marca);
-    const { produtos, comFicha } = contarBase(BASE);
+    const { produtos, comFicha } = contarBase(BASE_DA_LOJA);
     await pool.query(
       `insert into fichas_da_loja (loja_id, tenant_id, fonte, conteudo, impressao, produtos, com_ficha) values ($1, $2, 'planilha', $3, $4, $5, $6)`,
-      [lojaId, tenantId, JSON.stringify(BASE), impressaoDaBase(BASE), produtos, comFicha],
+      [lojaId, tenantId, JSON.stringify(BASE_DA_LOJA), impressaoDaBase(BASE_DA_LOJA), produtos, comFicha],
     );
+    // os outros pedidos da noite de 21/10, antes do lanche: 20 X-Frango (a leitura não serve neles)
+    for (let i = 0; i < 20; i += 1) {
+      const minuto = String(20 + i).padStart(2, '0');
+      await pedido(`outro-${marca}-${i}`, 100 + i, 'X-Frango', 21, `18:${minuto}:00`, `19:${minuto}:00`);
+    }
     // o sal não se vê de cima: a ficha do X-Burger, para a bancada, é blend, queijo e cebola
     await pool.query(`insert into base_conhecimento (loja_id, tipo, nome, visivel) values ($1, 'item', 'Sal', false)`, [lojaId]);
     // a loja ligada ao Regem, e a fila guardada desde antes da noite de 21/10 até depois dela
@@ -280,7 +312,16 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     assert.equal(c.statusCode, 200, c.body);
     const b = c.json();
     assert.deepEqual([b.ligado, b.lojaPerguntou, b.podeLigar, b.noite, b.mudouEm], [false, false, true, null, null]);
-    assert.deepEqual(b.regra, { parteDaFicha: 0.4, notaSemDuvida: 0.55, auditoriaUmEm: 20, amostraSemFila: TREINO_AUTOMATICO.amostraSemFila, diasParaConferir: 7, porNoite: 200 });
+    assert.deepEqual(b.regra, {
+      parteDaFicha: 0.4,
+      notaSemDuvida: 0.55,
+      auditoriaUmEm: 20,
+      prontoAteS: 90,
+      coincidencia: 0.2,
+      amostraSemFila: TREINO_AUTOMATICO.amostraSemFila,
+      diasParaConferir: 7,
+      porNoite: 200,
+    });
     assert.equal((await cartao(cookieGerente)).json().podeLigar, false, 'o gerente vê, mas não liga');
     assert.equal((await cartao(cookieVizinho)).statusCode, 404, 'outra conta nem sabe que a loja existe');
 
@@ -333,6 +374,9 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     assert.deepEqual([l.situacao, l.produto, l.conferido_por, l.pelo_farol], ['conferido', 'X-Burger', null, 'sozinho']);
     assert.deepEqual(l.pelo_farol_detalhe.alvo, { pedidoId: `p-${marca}-1`, numero: 41, item: 0, produto: 'X-Burger', doItem: null, parte: 0.67 });
     assert.equal(l.pelo_farol_detalhe.em, '2026-10-21T20:12:37-03:00');
+    // a versão da regra e a conta da coincidência: 1 dos 21 lanches da noite, e um só pedido olhado
+    assert.equal(l.pelo_farol_detalhe.regra, REGRA_DO_TREINO);
+    assert.deepEqual(l.pelo_farol_detalhe.coincidencia, { serveEm: 0.048, olhados: 1, chance: 0.048 });
     // a resposta é a do "Certo" (os passos como o Farol leu); os exemplos entram, sem pessoa
     assert.equal(l.resposta.produto, 'X-Burger');
     const ex = await pool.query(
@@ -476,7 +520,7 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
   });
 
   it('a fila do lanche (a prova com a noite real de 16/12): o pedido que entrou logo depois do começo também conta', async () => {
-    // o lanche começa às 20:12:37; o #41 (X-Burger, 20:10) segue aberto
+    // o lanche começa às 20:12:37; o #41 (X-Burger) entrou às 20:10
     await pedido(`p-${marca}-3`, 43, 'X-Burger', 21, '20:13:07'); // 30 s depois: na fila
     await pedido(`p-${marca}-4`, 44, 'X-Burger', 21, '20:13:38'); // 61 s depois: fora
     const r = await mandar(corpo('logo-depois', { etapas: comQueijo }));
@@ -486,17 +530,19 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = any($2::text[])', [lojaId, [`p-${marca}-3`, `p-${marca}-4`]]);
   });
 
-  it('o pedido que ficou PRONTO antes do começo do lanche já saiu da bancada (a noite real de 21/12, o balcão no KDS)', async () => {
-    // o lanche começa às 20:12:37; o #41 (X-Burger, 20:10) segue aberto; o #49 (X-Burger, 20:05) nunca é marcado como entregue
+  it('só o pedido que ficou PRONTO no KDS logo depois do lanche conta (ERR-185): do fim dele até 90 s, as duas pontas', async () => {
+    // o lanche vai das 20:12:37 às 20:15:47; o #41 (X-Burger) fica pronto às 20:16:20
     const id = `p-${marca}-pronto`;
     await pedido(id, 49, 'X-Burger', 21, '20:05:00');
     try {
-      const pronto = (hora: string | null) =>
-        pool.query(`update pedido_da_cozinha set etapa = $3, pronto_em = $4 where loja_id = $1 and regem_pedido_id = $2`, [
+      const em = (hora: string | null) => (hora ? `2026-10-21T${hora}-03:00` : null);
+      const pronto = (hora: string | null, cancelado: string | null = null, qual = id) =>
+        pool.query(`update pedido_da_cozinha set etapa = $3, pronto_em = $4, cancelado_em = $5 where loja_id = $1 and regem_pedido_id = $2`, [
           lojaId,
-          id,
+          qual,
           hora ? 'pronto' : 'preparo',
-          hora ? `2026-10-21T${hora}-03:00` : null,
+          em(hora),
+          em(cancelado),
         ]);
       const decide = async (prefixo: string) => {
         const r = await mandar(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, prefixo), { etapas: comQueijo }));
@@ -504,10 +550,29 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
         const l = await doLanche(r.json().lancheId);
         return [l.pelo_farol, l.pelo_farol_detalhe.motivo ?? null, l.pelo_farol_detalhe.numeros ?? null, l.pelo_farol_detalhe.alvo?.numero ?? null];
       };
-      // pronto 37 s antes do começo: fora da fila do treino — só o #41 bate
+      const so41 = ['sozinho', null, null, 41];
+      const osDois = ['para_voce', 'mais_de_um', [49, 41], null];
+      const casos: Array<[string, string | null, string | null, unknown]> = [
+        ['pronto antes de o lanche começar', '20:12:00', null, so41],
+        ['pronto um segundo antes de ele fechar', '20:15:46', null, so41],
+        ['pronto no instante em que ele fechou', '20:15:47', null, osDois],
+        ['pronto 90 s depois', '20:17:17', null, osDois],
+        ['pronto 91 s depois', '20:17:18', null, so41],
+        ['sem "Pronto" no KDS', null, null, so41],
+        ['cancelado até ele fechar', '20:16:00', '20:15:47', so41],
+        ['cancelado depois: chegou a ser feito', '20:16:00', '20:15:48', osDois],
+      ];
+      for (const [i, [caso, hora, cancelado, espera]] of casos.entries()) {
+        await pronto(hora, cancelado);
+        assert.deepEqual(await decide(`pronto-${i}`), espera, caso);
+      }
+      // nenhum pedido ficou pronto logo depois: não é "nenhum bate"
+      await pronto(null);
+      await pronto(null, null, `p-${marca}-1`);
+      assert.deepEqual(await decide('nenhum-pronto'), ['para_voce', 'nenhum_pronto', [], null]);
+      await pronto('20:16:20', null, `p-${marca}-1`);
+      // a gaveta da pessoa (B1) não muda: o que estava aberto no começo, até a saída, com o pronto marcado
       await pronto('20:12:00');
-      assert.deepEqual(await decide('pronto-antes'), ['sozinho', null, null, 41]);
-      // a gaveta da pessoa (B1) não muda: até a saída, com o pronto marcado
       const gaveta = await app.inject({
         method: 'GET',
         url: `/v1/lojas/${lojaId}/cozinha/abertos?em=${encodeURIComponent('2026-10-21T20:12:37-03:00')}`,
@@ -516,16 +581,38 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
       assert.equal(gaveta.statusCode, 200, gaveta.body);
       assert.deepEqual(
         gaveta.json().pedidos.map((p: { numero: number; etapa: string }) => [p.numero, p.etapa]),
-        [[49, 'pronto'], [41, 'preparo']],
+        [[49, 'pronto'], [41, 'pronto']],
       );
-      // pronto depois do começo: estava sendo feito — os dois batem (na ordem de entrada)
-      await pronto('20:14:00');
-      assert.deepEqual(await decide('pronto-depois'), ['para_voce', 'mais_de_um', [49, 41], null]);
-      // sem pronto e sem entregue: aberto (até os 60 min de sempre)
-      await pronto(null);
-      assert.deepEqual(await decide('sem-pronto'), ['para_voce', 'mais_de_um', [49, 41], null]);
     } finally {
       await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = $2', [lojaId, id]);
+    }
+  });
+
+  it('a leitura que serve em lanches demais da noite pode ser coincidência (ERR-185): para a pessoa, com a conta', async () => {
+    const decide = async (prefixo: string) => {
+      const r = await mandar(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, prefixo), { etapas: comQueijo }));
+      assert.equal(r.statusCode, 201, r.body);
+      return doLanche(r.json().lancheId);
+    };
+    const outros = (quantos: number) =>
+      pool.query(`update pedido_da_cozinha set itens = jsonb_set(itens, '{0,descricao}', to_jsonb(case when numero < 100 + $2 then 'X-Burger' else 'X-Frango' end)) where loja_id = $1 and regem_pedido_id like 'outro-%'`, [lojaId, quantos]);
+    try {
+      // 4 X-Burger nos 21 lanches da noite: 19% — um pedido só olhado, no limite; com 5 (23,8%), passou dele
+      await outros(3);
+      assert.deepEqual([(await decide('no-limite')).pelo_farol], ['sozinho']);
+      await outros(4);
+      const l = await decide('coincidencia');
+      assert.deepEqual([l.situacao, l.pelo_farol, l.pelo_farol_detalhe.motivo], ['conferir', 'para_voce', 'coincidencia']);
+      assert.deepEqual(l.pelo_farol_detalhe.coincidencia, { serveEm: 0.238, olhados: 1, chance: 0.238 });
+      // o que ele achou vai junto, para a pessoa
+      assert.deepEqual([l.pelo_farol_detalhe.alvo.numero, l.pelo_farol_detalhe.numeros], [41, [41]]);
+      // a noite é a de 12 h antes e depois: o pedido de outra noite não conta (nem para diluir)
+      await outros(0);
+      await pool.query(`update pedido_da_cozinha set entrou_em = entrou_em - interval '1 day' where loja_id = $1 and regem_pedido_id like 'outro-%'`, [lojaId]);
+      assert.deepEqual((await decide('so-ele')).pelo_farol_detalhe.coincidencia, { serveEm: 1, olhados: 1, chance: 1 });
+    } finally {
+      await pool.query(`update pedido_da_cozinha set entrou_em = pronto_em - interval '1 hour' where loja_id = $1 and regem_pedido_id like 'outro-%'`, [lojaId]);
+      await outros(0);
     }
   });
 
@@ -544,15 +631,15 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = any($2::text[])', [lojaId, [`p-${marca}-lata`, `p-${marca}-incerto`]]);
   });
 
-  it('a fila que vale (B3-3), na decisão: a loja desligada do Regem, a fila guardada depois do começo, lida antes do minuto de entrada', async () => {
+  it('a fila que vale (B3-3), na decisão: a loja desligada do Regem, a fila guardada depois do começo, lida antes de dar tempo do pronto', async () => {
     const lido = lerLancheDeTreino(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, 'janela'), { etapas: comQueijo }));
     if ('problema' in lido) throw new Error(lido.problema);
-    const decidir = async (fechouEm = lido.lanche.fechouEm) => {
+    const decidir = async () => {
       const recebido: LancheRecebido = {
         gravacao: lido.gravacao.chave,
         chave: lido.lanche.chave,
         abertoEm: lido.lanche.abertoEm,
-        fechouEm,
+        fechouEm: lido.lanche.fechouEm,
         etapas: lido.lanche.etapas,
         pecas: lido.lanche.pecas,
         quadros: lido.quadros.length,
@@ -561,9 +648,9 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
       assert.ok(d, 'ligado');
       return { semFila: d.semFila, regra: d.regra, ligada: d.leitura?.ligada };
     };
-    // sem a fila, a regra não olha pedido nenhum (nem o #41, aberto na fila guardada)
-    const semPedido = { decisao: 'para_voce', motivo: 'nenhum_cabe', pares: 0, numeros: [], passo: null, alvo: null };
-    // como está: o #41 aberto, a fila guardada desde as 18 h e lida às 3 h — vale, e o Farol confirma sozinho
+    // sem a fila, a regra não olha pedido nenhum (nem o #41, pronto na fila guardada)
+    const semPedido = { decisao: 'para_voce', motivo: 'nenhum_pronto', pares: 0, numeros: [], passo: null, alvo: null };
+    // como está: o #41 pronto logo depois, a fila guardada desde as 18 h e lida às 3 h — vale, e o Farol confirma sozinho
     const comFila = await decidir();
     assert.deepEqual([comFila.semFila, comFila.regra.decisao, comFila.ligada], [false, 'sozinho', true]);
     try {
@@ -575,15 +662,14 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     try {
       await pool.query(`update cozinha_leitura set guardando_desde = '2026-10-21T20:12:38-03:00' where loja_id = $1`, [lojaId]);
       assert.deepEqual(await decidir(), { semFila: true, regra: semPedido, ligada: true }, 'guardando desde um segundo depois do começo');
-      // o lanche curto (20 s): a leitura tem de vir depois do minuto em que o pedido ainda entra (20:13:37), não só do fim
-      // (só a hora do fim muda: a fila é a do começo)
+      // o lanche fechou às 20:15:47: o pedido dele ainda pode ficar pronto até 20:17:17, e a leitura tem de vir depois disso
       await pool.query(
-        `update cozinha_leitura set guardando_desde = '2026-10-21T18:00:00-03:00', lida_em = '2026-10-21T20:13:20-03:00' where loja_id = $1`,
+        `update cozinha_leitura set guardando_desde = '2026-10-21T18:00:00-03:00', lida_em = '2026-10-21T20:17:16-03:00' where loja_id = $1`,
         [lojaId],
       );
-      assert.equal((await decidir('2026-10-21T20:12:57-03:00')).semFila, true, 'lida antes do minuto de entrada');
-      await pool.query(`update cozinha_leitura set lida_em = '2026-10-21T20:13:37-03:00' where loja_id = $1`, [lojaId]);
-      assert.equal((await decidir('2026-10-21T20:12:57-03:00')).semFila, false, 'lida no fim do minuto de entrada');
+      assert.equal((await decidir()).semFila, true, 'lida um segundo antes do último pronto que vale');
+      await pool.query(`update cozinha_leitura set lida_em = '2026-10-21T20:17:17-03:00' where loja_id = $1`, [lojaId]);
+      assert.equal((await decidir()).semFila, false, 'lida no último instante do pronto que vale');
     } finally {
       await pool.query(
         `update cozinha_leitura set guardando_desde = '2026-10-21T18:00:00-03:00', lida_em = '2026-10-22T03:00:00-03:00' where loja_id = $1`,
@@ -597,7 +683,7 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     const longo = `X-Burger ${'da casa com tudo '.repeat(10)}`.trim();
     assert.ok(longo.length > 160);
     const xb = BASE.produtos.find((p) => p.nome === 'X-Burger')!;
-    const comLongo = JSON.parse(JSON.stringify(BASE)) as Base;
+    const comLongo = JSON.parse(JSON.stringify(BASE_DA_LOJA)) as Base;
     comLongo.produtos.push({
       ...(JSON.parse(JSON.stringify(xb)) as Base['produtos'][number]),
       id: randomUUID(),
@@ -620,8 +706,8 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
     };
     try {
       await trocarBase(comLongo);
-      // o #41 saiu do KDS antes do lanche: só o pedido do nome longo fica aberto
-      await pool.query(`update pedido_da_cozinha set saiu_em = '2026-10-21T20:11:00-03:00' where loja_id = $1 and regem_pedido_id = $2`, [lojaId, `p-${marca}-1`]);
+      // o #41 ficou pronto antes de o lanche fechar: só o pedido do nome longo ficou pronto logo depois
+      await pool.query(`update pedido_da_cozinha set pronto_em = '2026-10-21T20:11:00-03:00' where loja_id = $1 and regem_pedido_id = $2`, [lojaId, `p-${marca}-1`]);
       await pedido(`p-${marca}-longo`, 48, longo);
       const r = await mandar(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, 'nome-longo'), { etapas: comQueijo }));
       assert.equal(r.statusCode, 201, r.body);
@@ -631,9 +717,91 @@ describe('o treino automático (B3, Postgres real)', { skip: !URL_DO_BANCO && 's
       assert.equal(l.pelo_farol_detalhe.problema, 'produto: o nome de um produto da loja, ou nulo');
       assert.deepEqual([l.pelo_farol_detalhe.alvo.produto, l.pelo_farol_detalhe.alvo.numero], [longo, 48]);
     } finally {
-      await trocarBase(BASE);
-      await pool.query('update pedido_da_cozinha set saiu_em = null where loja_id = $1 and regem_pedido_id = $2', [lojaId, `p-${marca}-1`]);
+      await trocarBase(BASE_DA_LOJA);
+      await pool.query(`update pedido_da_cozinha set pronto_em = '2026-10-21T20:16:20-03:00' where loja_id = $1 and regem_pedido_id = $2`, [lojaId, `p-${marca}-1`]);
       await pool.query('delete from pedido_da_cozinha where loja_id = $1 and regem_pedido_id = $2', [lojaId, `p-${marca}-longo`]);
+    }
+  });
+
+  it('a regra ficou mais exigente (ERR-185): o que a anterior confirmou passa pela de agora, e o que não passa volta para a pessoa', async () => {
+    const exemplos = async (id: string) =>
+      (await pool.query(`select id from base_frame where lanche_id = $1 and origem = 'bancada' order by id`, [id])).rows.map((x) => x.id as string);
+    const confirmado = async (prefixo: string) => {
+      const r = await mandar(corpo(chaveDoSorteio('ao-vivo-canal-04-2026-10-21', false, prefixo), { etapas: comQueijo }));
+      assert.deepEqual([r.statusCode, r.json().peloFarol], [201, 'sozinho'], r.body);
+      return r.json().lancheId as string;
+    };
+    const [segue, foraDaHora, outroLanche, semFotos, quebrado, revisto] = [
+      await confirmado('rever-segue'),
+      await confirmado('rever-fora-da-hora'),
+      await confirmado('rever-outro-lanche'),
+      await confirmado('rever-sem-fotos'),
+      await confirmado('rever-quebrado'),
+      await confirmado('rever-revisto'),
+    ];
+    const todos = [segue, foraDaHora, outroLanche, semFotos, quebrado, revisto];
+    try {
+      const conferiu = await app.inject({ method: 'POST', url: `/v1/treino/lanches/${revisto}/conferencia`, headers: { cookie: cookieGerente }, payload: (await doLanche(revisto)).resposta });
+      assert.equal(conferiu.statusCode, 200, conferiu.body);
+      // como a regra 1 os deixou: sem a versão na marca. Um lanche fechou 10 min depois (nenhum pedido ficou pronto ali), outro
+      // tinha sido confirmado como outro produto, outro já perdeu as fotos e outro tem uma leitura que não se abre
+      await pool.query(`update treino_lanche set pelo_farol_detalhe = pelo_farol_detalhe - 'regra' - 'coincidencia' where id = any($1::uuid[])`, [todos]);
+      await pool.query(`update treino_lanche set aberto_em = aberto_em + interval '10 minutes', fechou_em = fechou_em + interval '10 minutes' where id = $1`, [foraDaHora]);
+      await pool.query(`update treino_lanche set produto = 'Combo da casa' where id = $1`, [outroLanche]);
+      await pool.query('delete from treino_quadro where lanche_id = $1', [semFotos]);
+      await pool.query(`update treino_lanche set leitura = '{"etapas": 5}' where id = $1`, [quebrado]);
+      const antes = await exemplos(segue);
+      assert.equal(antes.length, 4, 'os três ingredientes e o "não é ingrediente"');
+
+      const falhas: string[] = [];
+      const rever = (lojas = [lojaId]) => reverOsConfirmados(pool, { lojas, aoFalhar: (_e, id) => falhas.push(id) });
+      const situacoes = () => Promise.all(todos.map(async (id) => [(await doLanche(id)).situacao, (await doLanche(id)).pelo_farol]));
+      const comoEstava = await situacoes();
+      // a loja desligada do Regem: não dá para ler a fila — nada muda (não saber não é "não bate")
+      try {
+        await pool.query('update regem_loja set acesso_tirado_em = now() where loja_id = $1', [lojaId]);
+        assert.deepEqual(await rever(), { vistos: 0, voltaram: 0 });
+        assert.deepEqual(await situacoes(), comoEstava);
+      } finally {
+        await pool.query('update regem_loja set acesso_tirado_em = null where loja_id = $1', [lojaId]);
+      }
+      assert.deepEqual(await rever([randomUUID()]), { vistos: 0, voltaram: 0 }, 'só as lojas pedidas');
+
+      falhas.length = 0;
+      assert.deepEqual(await rever(), { vistos: 3, voltaram: 2 });
+      assert.deepEqual(falhas, [quebrado], 'o defeito de um lanche não segura os outros');
+      assert.deepEqual(await situacoes(), [
+        ['conferido', 'sozinho'],
+        ['conferir', 'para_voce'],
+        ['conferir', 'para_voce'],
+        ['conferido', 'sozinho'],
+        ['conferido', 'sozinho'],
+        ['conferido', 'revisto'],
+      ]);
+      // o que segue: a versão nova na marca, a mesma conferência e os mesmos exemplos
+      const s = await doLanche(segue);
+      assert.deepEqual([s.pelo_farol_detalhe.regra, s.produto, s.pelo_farol_detalhe.alvo.numero], [REGRA_DO_TREINO, 'X-Burger', 41]);
+      assert.deepEqual(await exemplos(segue), antes);
+      // o que voltou: sem conferência nenhuma, com o porquê, sem ensinar — e com as fotos para a pessoa conferir
+      const f = await doLanche(foraDaHora);
+      assert.deepEqual([f.produto, f.resposta, f.pelo_farol_detalhe.motivo, f.pelo_farol_detalhe.regra], [null, null, 'nenhum_pronto', REGRA_DO_TREINO]);
+      assert.deepEqual([(await exemplos(foraDaHora)).length, await quadros(foraDaHora)], [0, 3]);
+      const vazio = (await pool.query('select palpite, acertou, conferido_em from treino_lanche where id = $1', [foraDaHora])).rows[0];
+      assert.deepEqual(vazio, { palpite: null, acertou: null, conferido_em: null });
+      // a regra de agora acha outro lanche: volta, dizendo qual
+      const o = await doLanche(outroLanche);
+      assert.deepEqual([o.pelo_farol_detalhe.motivo, o.pelo_farol_detalhe.alvo.produto, (await exemplos(outroLanche)).length], [undefined, 'X-Burger', 0]);
+      // os que ficaram seguem ensinando
+      assert.equal((await exemplos(semFotos)).length, 4);
+      // de novo: só o quebrado ainda é da regra anterior
+      falhas.length = 0;
+      assert.deepEqual([await rever(), falhas], [{ vistos: 0, voltaram: 0 }, [quebrado]]);
+      // o que voltou a pessoa confere, e ele volta a ensinar
+      const deNovo = await app.inject({ method: 'POST', url: `/v1/treino/lanches/${foraDaHora}/conferencia`, headers: { cookie: cookieGerente }, payload: s.resposta });
+      assert.equal(deNovo.statusCode, 200, deNovo.body);
+      assert.equal((await exemplos(foraDaHora)).length, 4);
+    } finally {
+      await pool.query('delete from treino_lanche where id = any($1::uuid[])', [todos]);
     }
   });
 

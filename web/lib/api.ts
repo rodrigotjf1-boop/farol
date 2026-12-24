@@ -1936,13 +1936,17 @@ export type AlvoDoFarol = { pedidoId: string; numero: number | null; item: numbe
 /** O porquê guardado com a marca do treino automático (`api/src/treino-automatico.ts`, `detalheDaMarca`). */
 export type DetalheDoFarol = {
   em?: string;
-  motivo?: 'sem_video' | 'nenhum_cabe' | 'mais_de_um' | 'item_sem_ficha' | 'sem_leitura' | 'duvida' | 'pouco_visto';
+  motivo?: 'sem_video' | 'nenhum_pronto' | 'nenhum_cabe' | 'mais_de_um' | 'item_sem_ficha' | 'sem_leitura' | 'duvida' | 'pouco_visto' | 'coincidencia';
   pares?: number;
   /** Os números dos pedidos ("dois pedidos batem: 53 e 54"); no item sem ficha, também o do pedido com ele. */
   numeros?: Array<number | null>;
   /** O passo da dúvida ou sem leitura, contado de 1 como a gaveta. */
   passo?: number | null;
   alvo?: AlvoDoFarol | null;
+  /** A versão da regra que decidiu (ERR-185). Ausente = a primeira. */
+  regra?: number;
+  /** Em que parte dos lanches da noite a leitura serve, quantos a regra olhou e a chance de ela caber num deles por acaso. */
+  coincidencia?: { serveEm: number; olhados: number; chance: number };
   /** A conferência que a regra montou não passou na leitura da conferência: ficou para a pessoa. */
   problema?: string;
   /** Saiu sem conferir depois de esperar demais (B3-8). */
@@ -1960,7 +1964,18 @@ export type TreinoAutomatico = {
   podeLigar: boolean;
   /** A última noite com o treino automático. Nulo = nenhuma ainda. */
   noite: NoiteDoTreino | null;
-  regra: { parteDaFicha: number; notaSemDuvida: number; auditoriaUmEm: number; amostraSemFila: number; diasParaConferir: number; porNoite: number };
+  regra: {
+    parteDaFicha: number;
+    notaSemDuvida: number;
+    auditoriaUmEm: number;
+    /** O pedido tem de ficar pronto no KDS até tantos segundos depois de o lanche fechar. Ausente na API de antes da regra 2. */
+    prontoAteS?: number;
+    /** Acima desta chance de ser coincidência (0 a 1), o lanche vem para a pessoa. Ausente na API de antes da regra 2. */
+    coincidencia?: number;
+    amostraSemFila: number;
+    diasParaConferir: number;
+    porNoite: number;
+  };
 };
 
 /** O resumo de uma noite com o treino automático (a noite vira às 6 h no relógio da loja). */

@@ -4,7 +4,8 @@
 //   - cada porquê do "para você" vira a frase da linha, com os números dos pedidos que a API guardou;
 //   - "dois lanches do pedido 19" (um pedido só) não é "dois pedidos batem" — também na marca sem os pares (ERR-179);
 //   - o item que o Farol não sabe qual lanche é aponta os OUTROS pedidos, não o que bate;
-//   - o "pouco visto" nunca diz que viu a parte que pede (a parte guardada vem arredondada);
+//   - o "pouco visto" nunca diz que viu a parte que pede (a parte guardada vem arredondada), nem a "coincidência" que a
+//     chance é a do limite;
 //   - o revisto e a amostra sem a fila ficam com os chips de sempre;
 //   - a data da noite como o cartão a escreve (qual noite resumir é da API: o que chegou depois de ligar, ERR-181).
 
@@ -23,8 +24,8 @@ const alvo = (numero: number | null, extra: Partial<AlvoDoFarol> = {}): AlvoDoFa
   parte: 0.67,
   ...extra,
 });
-const chips = (peloFarol: PeloFarol | null, detalhe: Partial<DetalheDoFarol> | null = {}, parte?: number) =>
-  chipsDoFarol({ peloFarol, peloFarolDetalhe: detalhe === null ? null : (detalhe as DetalheDoFarol) }, parte);
+const chips = (peloFarol: PeloFarol | null, detalhe: Partial<DetalheDoFarol> | null = {}, parte?: number, coincidencia?: number) =>
+  chipsDoFarol({ peloFarol, peloFarolDetalhe: detalhe === null ? null : (detalhe as DetalheDoFarol) }, parte, coincidencia);
 const paraVoce = (motivo: DetalheDoFarol['motivo'], extra: Partial<DetalheDoFarol> = {}) =>
   chips('para_voce', { motivo, pares: 0, numeros: [], passo: null, alvo: null, ...extra });
 
@@ -64,6 +65,7 @@ describe('os chips do treino automático (o console)', () => {
   it('sem o vídeo e nenhum pedido', () => {
     assert.deepEqual(paraVoce('sem_video'), [{ tom: 'neutro', texto: 'sem o vídeo dos passos: confira pela ficha' }]);
     assert.deepEqual(paraVoce('nenhum_cabe'), [{ tom: 'atencao', texto: 'nenhum pedido bate' }]);
+    assert.deepEqual(paraVoce('nenhum_pronto'), [{ tom: 'atencao', texto: 'nenhum pedido ficou pronto no KDS logo depois dele' }]);
   });
 
   it('mais de um: os pedidos, e os lanches do MESMO pedido (BA-10)', () => {
@@ -122,6 +124,18 @@ describe('os chips do treino automático (o console)', () => {
       texto: 'viu 45% da ficha (precisa de 50%)',
     });
     assert.deepEqual(paraVoce('pouco_visto'), [{ tom: 'atencao', texto: 'viu pouco da ficha (precisa de 40%)' }]);
+  });
+
+  it('a coincidência (ERR-185): o que o Farol leu e a chance — nunca a do limite', () => {
+    const conta = (chance: number) => ({ serveEm: chance, olhados: 1, chance });
+    assert.deepEqual(paraVoce('coincidencia', { alvo: alvo(41), coincidencia: conta(0.263) }), [
+      { tom: 'neutro', texto: 'o Farol leu: X-Burger (pedido 41)' },
+      { tom: 'atencao', texto: '26% de chance de ser coincidência (o limite é 20%)' },
+    ]);
+    // 20,3% passou do limite: a linha diz 21%, não "20%… (o limite é 20%)"
+    assert.equal(paraVoce('coincidencia', { coincidencia: conta(0.203) })?.[0]?.texto, '21% de chance de ser coincidência (o limite é 20%)');
+    assert.equal(chips('para_voce', { motivo: 'coincidencia', coincidencia: conta(0.4) }, undefined, 0.3)?.[0]?.texto, '40% de chance de ser coincidência (o limite é 30%)');
+    assert.deepEqual(paraVoce('coincidencia'), [{ tom: 'atencao', texto: 'pode ser coincidência' }]);
   });
 
   it('o porquê que esta tela não conhece: o que o Farol leu, ou nada', () => {

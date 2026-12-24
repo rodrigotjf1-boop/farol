@@ -17,7 +17,7 @@ import { migrarNaSubida } from './migracao.js';
 import { configDoRegem } from './regem.js';
 import { apagarRecortesVencidos } from './rotas/marcar.js';
 import { apagarQuadrosVencidos } from './rotas/treino.js';
-import { tirarOsQueEsperamDemais } from './treino-automatico.js';
+import { reverOsConfirmados, tirarOsQueEsperamDemais } from './treino-automatico.js';
 
 const PORTA = Number(process.env.PORT ?? 3000);
 
@@ -65,6 +65,18 @@ function copiarCatalogo(): void {
     .catch((e) => app.log.error(e, 'a carga do catálogo falhou'));
 }
 
+// ─────────────── o treino automático com a regra de agora (ERR-185) ───────────────
+// A regra que confirma sozinha ficou mais exigente: o que a anterior confirmou passa pela de agora, e o que não passa
+// volta para a pessoa e deixa de ensinar. Na subida (a regra nova chega com ela) e de hora em hora, para o que não deu
+// para ver na subida. Sem nada confirmado pela anterior, é uma consulta que não acha nada. Nunca rejeita.
+function reverAsConfirmacoes(): void {
+  void reverOsConfirmados(pool, { aoFalhar: (e, lanche) => app.log.error({ err: e, lanche }, 'a revisão de um lanche confirmado sozinho falhou') })
+    .then((r) => {
+      if (r.vistos > 0) app.log.info(r, 'lanches confirmados sozinhos pela regra anterior REVISTOS pela de agora');
+    })
+    .catch((e) => app.log.error(e, 'a revisão dos lanches confirmados sozinhos falhou'));
+}
+
 // Antes de abrir a porta: pôr o banco em dia. A guarda aplica as
 // migrations pendentes e confere; se o banco ainda ficar atrás do código,
 // recusa os pedidos com 503 dizendo o que falta (ver guarda.ts).
@@ -79,7 +91,10 @@ const { porta } = await instalarGuarda(app, {
   conferir: () => conferirEsquema(pool),
   migrar: MIGRAR_NA_SUBIDA ? () => migrarNaSubida(process.env.DATABASE_URL, app.log) : null,
   subida,
-  aoFicarEmDia: copiarCatalogo,
+  aoFicarEmDia: () => {
+    copiarCatalogo();
+    reverAsConfirmacoes();
+  },
 });
 
 // ─────────────── o vigia do vigia ───────────────
@@ -231,6 +246,7 @@ const quadros = setInterval(() => {
       }
       app.log.error(e, 'a limpeza da fila da cozinha guardada falhou');
     });
+  reverAsConfirmacoes();
   // B3-8 (migration 067): o que espera a pessoa há mais de 7 dias, com o treino automático, sai (pulado, sem as fotos)
   void tirarOsQueEsperamDemais(pool)
     .then((n) => {

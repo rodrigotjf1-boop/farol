@@ -549,6 +549,7 @@ export default function Treinamento() {
                 listas={listas}
                 conferidosAoTodo={filtro === 'sozinhos' ? sozinhosAoTodo : conferidosAoTodo}
                 parteDaFicha={auto.estado === 'pronto' ? auto.a.regra.parteDaFicha : undefined}
+                coincidencia={auto.estado === 'pronto' ? auto.a.regra.coincidencia : undefined}
                 automaticoLigado={auto.estado === 'pronto' && auto.a.ligado}
                 gravacaoDe={gravacaoDe}
                 gravacoes={d.gravacoes}
@@ -904,6 +905,7 @@ function PainelDosLanches({
   listas,
   conferidosAoTodo,
   parteDaFicha,
+  coincidencia,
   automaticoLigado = false,
   gravacaoDe,
   gravacoes,
@@ -917,6 +919,8 @@ function PainelDosLanches({
   conferidosAoTodo: number;
   /** A trava dos 40% (B3), do cartão do treino automático; sem ele, a da regra. */
   parteDaFicha?: number;
+  /** A trava da coincidência (ERR-185), do mesmo cartão. */
+  coincidencia?: number;
   gravacaoDe: Map<string, GravacaoDeTreino>;
   gravacoes: GravacaoDeTreino[];
   fuso: string;
@@ -1002,7 +1006,7 @@ function PainelDosLanches({
           const motivo = l.semLeitura ? SEM_LEITURA : MOTIVO[l.motivo];
           const certo = l.acertou === true;
           // B3: o que o treino automático decidiu e por quê (nulo = a linha de sempre)
-          const doFarol = chipsDoFarol(l, parteDaFicha);
+          const doFarol = chipsDoFarol(l, parteDaFicha, coincidencia);
           return (
             <li key={l.id}>
               <button

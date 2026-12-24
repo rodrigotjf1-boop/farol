@@ -24,8 +24,10 @@
 //   • o corpo da conferência do "Certo": todos os passos aceitos como o
 //     Farol leu (ou como a pessoa corrigiu), e o pão pela ficha (BA-7);
 //   • o treino AUTOMÁTICO (B3, `treinoAutomatico`): o lanche que cabe num só
-//     pedido aberto, com 40% da ficha vista e nenhum passo em dúvida, vai
-//     sozinho, com o mesmo corpo do "Certo". Roda na NUVEM, quando o lanche
+//     dos pedidos que ficaram PRONTOS logo depois de ele fechar, com 40% da
+//     ficha vista e nenhum passo em dúvida, vai sozinho, com o mesmo corpo do
+//     "Certo" — se a leitura não serve em lanches demais da noite
+//     (`semCoincidencia`, ERR-185). Roda na NUVEM, quando o lanche
 //     chega da loja: a API tem uma cópia deste arquivo e do `passos-puros.ts`
 //     (`api/src/bancada/`, feita por `api/scripts/copiar-regra-da-bancada.mjs`;
 //     um teste reprova a cópia velha). Mudou aqui: rodar o script.
@@ -500,15 +502,32 @@ export const PARTE_DA_FICHA = 0.4;
 export const NOTA_SEM_DUVIDA = 0.55;
 /** B3-5: 1 em cada 20 dos que passam na regra fica para a pessoa, com o pedido marcado (o sorteio pelo lanche). */
 export const AUDITORIA_UM_EM = 20;
+/**
+ * ERR-185: acima desta chance de a leitura caber por acaso num dos pedidos olhados, o lanche fica para a pessoa. A leitura
+ * pobre ("blend e queijo") serve em um de cada três lanches da noite: achar UM pedido em que ela cabe não prova nada. Nas
+ * noites reais de 21 e 22/12/2026, a regra sem isto (e com os pedidos abertos) confirmava 17 lanches — e 16 com os itens
+ * EMBARALHADOS entre os pedidos: quase tudo era coincidência. Com os prontos logo depois e este teto, 18 contra 2,6.
+ */
+export const CHANCE_DE_COINCIDENCIA = 0.2;
 
 /**
  * Por que o lanche ficou para a pessoa (o porquê que a lista mostra): `sem_video` = não é lido por passos com os
- * recortes; `nenhum_cabe` = o que o Farol viu não cabe em nenhum lanche aberto; `mais_de_um` = cabe em mais de um par
- * (pedido, lanche — BA-10); `item_sem_ficha` = um pedido aberto tem um item que o Farol não sabe qual lanche é (o combo
- * sem o sanduíche achado: pode ser ele); `sem_leitura` = um passo ficou sem leitura; `duvida` = o juiz teve dúvida num
- * passo; `pouco_visto` = menos de 40% da ficha visto.
+ * recortes; `nenhum_pronto` = nenhum pedido ficou pronto no KDS logo depois dele (ERR-185); `nenhum_cabe` = o que o Farol
+ * viu não cabe em nenhum lanche desses pedidos; `mais_de_um` = cabe em mais de um par (pedido, lanche — BA-10);
+ * `item_sem_ficha` = um desses pedidos tem um item que o Farol não sabe qual lanche é (o combo sem o sanduíche achado: pode
+ * ser ele); `sem_leitura` = um passo ficou sem leitura; `duvida` = o juiz teve dúvida num passo; `pouco_visto` = menos de
+ * 40% da ficha visto; `coincidencia` = o que ele viu serve em lanches demais da noite (ERR-185).
  */
-export type MotivoParaVoce = 'sem_video' | 'nenhum_cabe' | 'mais_de_um' | 'item_sem_ficha' | 'sem_leitura' | 'duvida' | 'pouco_visto';
+export type MotivoParaVoce =
+  | 'sem_video'
+  | 'nenhum_pronto'
+  | 'nenhum_cabe'
+  | 'mais_de_um'
+  | 'item_sem_ficha'
+  | 'sem_leitura'
+  | 'duvida'
+  | 'pouco_visto'
+  | 'coincidencia';
 
 /** B3: um combo da base e os produtos que ele leva, pelos nomes da base (o "Dois Mr 02" leva o "Numero 02"). */
 export type ComboDaBase = { id: string; nome: string; leva: string[] };
@@ -565,6 +584,12 @@ export function filaDoTreino(
 /** O lanche que a regra achou, como fica guardado: o pedido, o item, o lanche e a parte da ficha vista (0 a 1). */
 export type AlvoDoTreino = { pedidoId: string; numero: number | null; item: number; produto: string; doItem: string | null; parte: number };
 
+/**
+ * ERR-185: quanto a leitura prova. `serveEm` = a parte dos lanches pedidos na noite em que ela cabe (0 a 1); `olhados` =
+ * quantos lanches havia nos pedidos que a regra olhou; `chance` = a de ela caber em ao menos um deles por acaso.
+ */
+export type Coincidencia = { serveEm: number; olhados: number; chance: number };
+
 export type DecisaoDoTreino =
   | { decisao: 'sem_ingrediente' }
   | {
@@ -576,8 +601,9 @@ export type DecisaoDoTreino =
       /** O passo da dúvida ou sem leitura, contado de 1 como a gaveta ("Passo 3 de 7"). */
       passo: number | null;
       alvo: AlvoDoTreino | null;
+      coincidencia?: Coincidencia;
     }
-  | { decisao: 'sozinho' | 'auditoria'; pares: 1; alvo: AlvoDoTreino; conferencia: ConferenciaPorEtapa };
+  | { decisao: 'sozinho' | 'auditoria'; pares: 1; alvo: AlvoDoTreino; conferencia: ConferenciaPorEtapa; coincidencia?: Coincidencia };
 
 export type LancheDoTreino = DoLanche &
   Pick<LancheParaConferir, 'id' | 'etapas' | 'pecas' | 'porPassos'> & {
@@ -592,12 +618,15 @@ export type LancheDoTreino = DoLanche &
 const segura = (p: PassoLido) => p.duvida || ((p.tipo === 'ingrediente' || p.tipo === 'pao') && p.etapa.nota! < NOTA_SEM_DUVIDA);
 
 /**
- * B3: o que o Farol faz sozinho com um lanche, pelos pedidos abertos no KDS no instante dele (a fila que vale — quem
- * chama confere). O item CABE quando tudo o que o Farol viu está na ficha dele (sem o que o cliente tirou, com o que
- * pediu a mais); um par por pedido e lanche, como no "Certo" — o combo, um par por sanduíche (`filaDoTreino`). Vai
- * sozinho só com um par só, nenhum item aberto que não se sabe qual lanche é, nenhum passo em dúvida ou sem leitura e
- * 40% da ficha visto; 1 em 20 desses fica para a pessoa (`auditoria`). O lanche só com o pão (nenhum passo além do
- * começo) é `sem_ingrediente`. O corpo é o do "Certo" da B1, sem resposta de ninguém.
+ * B3: o que o Farol faz sozinho com um lanche, pelos pedidos que ficaram prontos no KDS logo depois de ele fechar (quem
+ * chama escolhe os pedidos e confere se a fila vale — ERR-185). O item CABE quando tudo o que o Farol viu está na ficha
+ * dele (sem o que o cliente tirou, com o que pediu a mais); um par por pedido e lanche, como no "Certo" — o combo, um par
+ * por sanduíche (`filaDoTreino`). Vai sozinho só com um par só, nenhum item que não se sabe qual lanche é, nenhum passo em
+ * dúvida ou sem leitura e 40% da ficha visto; 1 em 20 desses fica para a pessoa (`auditoria`). O lanche só com o pão
+ * (nenhum passo além do começo) é `sem_ingrediente`. O corpo é o do "Certo" da B1, sem resposta de ninguém.
+ *
+ * O `sozinho` e a `auditoria` daqui ainda passam por `semCoincidencia`, com os pedidos da noite: é ela que dá a última
+ * palavra.
  */
 export function treinoAutomatico(d: LancheDoTreino, pedidos: PedidoAbertoNoKds[]): DecisaoDoTreino {
   const paraVoce = (motivo: MotivoParaVoce, pares = 0, alvo: AlvoDoTreino | null = null, numeros: Array<number | null> = [], passo: number | null = null) =>
@@ -611,6 +640,7 @@ export function treinoAutomatico(d: LancheDoTreino, pedidos: PedidoAbertoNoKds[]
   const passos = passosLidos(d.etapas, semRespostas(), v);
   const vistos = vistosDosPassos(passos, v);
   if (!vistos.length) return { decisao: 'sem_ingrediente' };
+  if (!pedidos.length) return paraVoce('nenhum_pronto');
   const fila = filaDoTreino(v, pedidos, d.combos ?? [], d.foraDaCozinha ?? []);
   type Par = { pedido: (typeof fila.pedidos)[number]; x: ItemAvaliado };
   const pares = new Map<string, Par>();
@@ -657,4 +687,35 @@ export function treinoAutomatico(d: LancheDoTreino, pedidos: PedidoAbertoNoKds[]
   const { r } = respostasDoCerto(d.etapas, semRespostas(), passos, certo, v, paoLido);
   const conferencia = corpoPorPasso(d.etapas, r, paoLido, certo.produto, {}, {});
   return { decisao: fnv1a(d.id) % AUDITORIA_UM_EM === 0 ? 'auditoria' : 'sozinho', pares: 1, alvo, conferencia };
+}
+
+/**
+ * ERR-185: a chance de a leitura do lanche caber por ACASO num dos pedidos olhados. `noite` = os pedidos da noite toda (os
+ * olhados estão entre eles). Conta os lanches como a fila do treino os vê: o combo, um por sanduíche; a bebida e o item que
+ * não se sabe qual lanche é, fora. Sem lanche nenhum na noite não há o que comparar: a chance é inteira.
+ */
+export function coincidenciaDoLanche(d: LancheDoTreino, olhados: PedidoAbertoNoKds[], noite: PedidoAbertoNoKds[]): Coincidencia {
+  const v = vocabularioDo(d);
+  const vistos = vistosDosPassos(passosLidos(d.etapas, semRespostas(), v), v);
+  const lanches = (pedidos: PedidoAbertoNoKds[]) => filaDoTreino(v, pedidos, d.combos ?? [], d.foraDaCozinha ?? []).pedidos.flatMap((p) => p.itens);
+  const daNoite = lanches(noite);
+  const cabem = daNoite.filter((it, j) => {
+    const { c } = avaliarItem(v, it, j, vistos);
+    return !!c && c.sobra.length === 0;
+  }).length;
+  const quantos = lanches(olhados).length;
+  const serveEm = daNoite.length ? cabem / daNoite.length : 1;
+  return { serveEm, olhados: quantos, chance: 1 - (1 - serveEm) ** quantos };
+}
+
+/**
+ * ERR-185: a última palavra sobre o que passou na regra. O lanche cuja leitura serve em tantos lanches da noite que caber
+ * num dos olhados pode ser acaso fica para a pessoa (`coincidencia`), com o lanche que a regra achou; os outros seguem como
+ * estavam, com a conta guardada.
+ */
+export function semCoincidencia(d: LancheDoTreino, r: DecisaoDoTreino, olhados: PedidoAbertoNoKds[], noite: PedidoAbertoNoKds[]): DecisaoDoTreino {
+  if (r.decisao !== 'sozinho' && r.decisao !== 'auditoria') return r;
+  const coincidencia = coincidenciaDoLanche(d, olhados, noite);
+  if (coincidencia.chance <= CHANCE_DE_COINCIDENCIA) return { ...r, coincidencia };
+  return { decisao: 'para_voce', motivo: 'coincidencia', pares: 1, numeros: [r.alvo.numero], passo: null, alvo: r.alvo, coincidencia };
 }
