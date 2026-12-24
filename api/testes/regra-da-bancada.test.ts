@@ -26,6 +26,8 @@ import {
   AUDITORIA_UM_EM,
   avaliarItem,
   avaliarPedido,
+  CHANCE_DE_COINCIDENCIA,
+  coincidenciaDoLanche,
   comparar,
   corDoIngrediente,
   esperadoDoProduto,
@@ -43,6 +45,7 @@ import {
   produtoDoItem,
   respostasDoCerto,
   resultadoDoKds,
+  semCoincidencia,
   treinoAutomatico,
   vistosDosPassos,
   vocabularioDo,
@@ -606,7 +609,8 @@ describe('o treino automático (B3): a regra que roda na nuvem', () => {
   const OITO = () => [lido('Blend 90g'), lido('Queijo cheddar'), lido('Bacon')];
   const alvo08 = (numero = 49, item = 0) => ({ pedidoId: 'a', numero, item, produto: 'Numero 08', doItem: null, parte: 1 });
 
-  it('as constantes da regra: 40% da ficha, a nota de 0,55 e 1 em 20', () => {
+  it('as constantes da regra: 40% da ficha, a nota de 0,55, 1 em 20 e 20% de chance de ser coincidência', () => {
+    assert.equal(CHANCE_DE_COINCIDENCIA, 0.2);
     assert.equal(PARTE_DA_FICHA, 0.4);
     assert.equal(NOTA_SEM_DUVIDA, 0.55);
     assert.equal(AUDITORIA_UM_EM, 20);
@@ -700,7 +704,8 @@ describe('o treino automático (B3): a regra que roda na nuvem', () => {
     assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 1, [item('Numero 08', [['remover', 'Sem bacon']])])]), nenhum);
     assert.deepEqual(treinoAutomatico(lanche(OITO()), [numerado('a', 1, [item('Coca-Cola')])]), nenhum);
     assert.deepEqual(treinoAutomatico(lanche([...OITO(), lido('Picles')]), [numerado('a', 1, [item('Numero 08')])]), nenhum);
-    assert.deepEqual(treinoAutomatico(lanche(OITO()), []), nenhum);
+    // nenhum pedido ficou pronto logo depois do lanche: não há com que comparar (ERR-185)
+    assert.deepEqual(treinoAutomatico(lanche(OITO()), []), { ...nenhum, motivo: 'nenhum_pronto' });
     // o que o cliente pediu a mais entra na ficha do item
     const comAlface = treinoAutomatico(lanche([...OITO(), lido('Alface')]), [numerado('a', 1, [item('Numero 08', [['adicionar', 'Alface']])])]);
     assert.equal(comAlface.decisao, 'sozinho');
@@ -788,6 +793,56 @@ describe('o treino automático (B3): a regra que roda na nuvem', () => {
       decisao: 'sem_ingrediente',
     });
     assert.deepEqual(treinoAutomatico(lanche([etapa('comeco', null), etapa('saiu', null), etapa('fechou', null)]), pedidos), { decisao: 'sem_ingrediente' });
+  });
+
+  it('a coincidência (ERR-185): em que parte dos lanches da noite a leitura serve, e a chance de caber num dos olhados', () => {
+    const d = lanche([lido('Blend 90g'), lido('Queijo cheddar')]);
+    const de = (n: number, nome: string, prefixo: string) => Array.from({ length: n }, (_, i) => numerado(`${prefixo}${i}`, 200 + i, [item(nome)]));
+    // blend e queijo servem no Numero 08 e no 10; no 20 (alface e molho verde), não
+    const olhados = [numerado('a', 49, [item('Numero 08')])];
+    const noite = [...olhados, ...de(1, 'Numero 10', 'b'), ...de(8, 'Numero 20', 'c')];
+    assert.deepEqual(coincidenciaDoLanche(d, olhados, noite), { serveEm: 0.2, olhados: 1, chance: 1 - 0.8 });
+    // dois lanches olhados: a chance de caber em ao menos um deles
+    const dois = [...olhados, numerado('x', 50, [item('Numero 20')])];
+    assert.deepEqual(coincidenciaDoLanche(d, dois, [...dois, ...de(1, 'Numero 10', 'b'), ...de(7, 'Numero 20', 'c')]), { serveEm: 0.2, olhados: 2, chance: 1 - 0.8 ** 2 });
+    // conta os lanches como a fila do treino: a lata e o item que não se sabe qual é ficam de fora; o combo, um por sanduíche;
+    // o que o cliente mandou tirar deixa de servir
+    const misturada = [
+      numerado('a', 49, [item('Numero 08'), item('Coca-Cola')]),
+      numerado('b', 50, [item('Combo misterioso')]),
+      numerado('c', 51, [item('To Com Visita', [['adicionar', 'Numero 20'], ['adicionar', 'Numero 10 - Duplo']])]),
+      numerado('d', 52, [item('Numero 08', [['remover', 'Sem queijo cheddar']])]),
+    ];
+    assert.deepEqual(coincidenciaDoLanche(d, olhados, misturada), { serveEm: 0.5, olhados: 1, chance: 0.5 });
+    // sem lanche nenhum na noite não há o que comparar: a chance é inteira
+    assert.deepEqual(coincidenciaDoLanche(d, olhados, []), { serveEm: 1, olhados: 1, chance: 1 });
+  });
+
+  it('a última palavra é da coincidência (ERR-185): até 20% segue, acima fica para a pessoa; o resto não muda', () => {
+    const olhados = [numerado('a', 49, [item('Numero 08')])];
+    const noiteCom = (servem: number, nao: number) => [
+      ...olhados,
+      ...Array.from({ length: servem - 1 }, (_, i) => numerado(`s${i}`, 300 + i, [item('Numero 08')])),
+      ...Array.from({ length: nao }, (_, i) => numerado(`n${i}`, 400 + i, [item('Numero 20')])),
+    ];
+    for (const id of [SOZINHO, AUDITORIA]) {
+      const d = lanche(OITO(), id);
+      const r = treinoAutomatico(d, olhados);
+      const certo = semCoincidencia(d, r, olhados, noiteCom(1, 4));
+      assert.deepEqual(certo, { ...r, coincidencia: { serveEm: 0.2, olhados: 1, chance: 1 - 0.8 } }, 'no limite');
+      assert.deepEqual(semCoincidencia(d, r, olhados, noiteCom(21, 79)), {
+        decisao: 'para_voce',
+        motivo: 'coincidencia',
+        pares: 1,
+        numeros: [49],
+        passo: null,
+        alvo: alvo08(),
+        coincidencia: { serveEm: 0.21, olhados: 1, chance: 1 - (1 - 0.21) },
+      });
+    }
+    // o que a regra já deixou para a pessoa fica com o porquê dela
+    const d = lanche(OITO());
+    for (const r of [treinoAutomatico(d, []), treinoAutomatico(lanche([lido('Pão brioche')]), olhados)]) assert.equal(semCoincidencia(d, r, olhados, noiteCom(1, 0)), r);
   });
 
   it('o combo pela composição da base: o "Dois 08" leva o Numero 08 — o alvo é o item do pedido, com o combo', () => {

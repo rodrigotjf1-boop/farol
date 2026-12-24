@@ -17,7 +17,7 @@
 //   • depois, o resumo da última noite: lidos, confirmados sozinhos, para você,
 //     sem ingrediente visto — e, sem a fila do Regem, o aviso e a amostra.
 //
-// Os números da regra (40%, 1 em 20) vêm da API: são os que ela usa.
+// Os números da regra (90 segundos, 40%, 20%, 1 em 20) vêm da API: são os que ela usa.
 // =====================================================================
 
 import { RefreshCw, TriangleAlert, Zap } from 'lucide-react';
@@ -88,8 +88,9 @@ export function CartaoDoTreinoAutomatico({
   const r = a.regra;
   const regra = (
     <p className="max-w-[90ch] rounded-r-[10px] border-l-[3px] border-farol-facho bg-farol-painel-2 px-3 py-2.5 text-[13.5px]" data-regra>
-      <b className="font-bold">A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só lanche aberto no KDS, ele viu ao menos{' '}
-      {porCento(r.parteDaFicha)} da ficha desse lanche e não teve dúvida; o resto vem para você.
+      <b className="font-bold">A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só dos pedidos que ficam prontos no KDS
+      até {numero(r.prontoAteS ?? 90)} segundos depois de o lanche fechar, ele viu ao menos {porCento(r.parteDaFicha)} da ficha desse lanche, não teve
+      dúvida e a chance de ser coincidência é de até {porCento(r.coincidencia ?? 0.2)}; o resto vem para você.
     </p>
   );
 
@@ -124,8 +125,8 @@ export function CartaoDoTreinoAutomatico({
     return (
       <Moldura estado={<Chip>desligado</Chip>} dado="desligado">
         <p className="max-w-[82ch]">
-          Hoje toda leitura espera alguém conferir. Ligado, o Farol confirma sozinho o lanche que bate com um só pedido aberto no KDS, sem dúvida, e só
-          o resto vem para você.
+          Hoje toda leitura espera alguém conferir. Ligado, o Farol confirma sozinho o lanche que bate com um só dos pedidos que ficam prontos no KDS
+          logo depois dele, sem dúvida, e só o resto vem para você.
         </p>
         {regra}
         <p className={`${AJUDA} max-w-[90ch]`}>
@@ -157,8 +158,8 @@ export function CartaoDoTreinoAutomatico({
             </p>
             <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px]">
               <li>
-                Já na primeira noite, o Farol confirma sozinho o lanche que bate com um só pedido aberto no KDS. Dois lanches que batem (dois pedidos, ou
-                dois lanches da mesma família abertos) vêm para você.
+                Já na primeira noite, o Farol confirma sozinho o lanche que bate com um só dos pedidos que ficam prontos no KDS logo depois dele. Dois
+                lanches que batem (dois pedidos, ou dois lanches da mesma família) vêm para você.
               </li>
               <li>1 em {r.auditoriaUmEm} dos confirmados sozinhos vem para você conferir.</li>
               <li>O computador da loja volta a mandar todos os lanches da noite, e &ldquo;Para conferir&rdquo; traz só as dúvidas.</li>

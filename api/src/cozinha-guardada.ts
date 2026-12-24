@@ -459,77 +459,111 @@ function itemAberto(bruto: unknown): ItemAberto | null {
   };
 }
 
+/** Um pedido guardado como a consulta o traz. */
+type LinhaDoPedido = {
+  id: string;
+  numero: number | null;
+  origem: string | null;
+  canal: string | null;
+  consumo: string | null;
+  etapa: PedidoDaFila['etapa'];
+  alterado: boolean;
+  entrou_em: Date;
+  saiu_em: Date | null;
+  cancelado_em: Date | null;
+  itens: unknown[];
+};
+const COLUNAS_DO_PEDIDO = 'regem_pedido_id as id, numero, origem, canal, consumo, etapa, alterado, entrou_em, saiu_em, cancelado_em, itens';
+
+const pedidoAberto = (p: LinhaDoPedido): PedidoAberto => ({
+  id: p.id,
+  numero: p.numero,
+  origem: p.origem,
+  canal: p.canal,
+  consumo: p.consumo,
+  etapa: p.etapa,
+  alterado: p.alterado,
+  entrouEm: p.entrou_em.toISOString(),
+  saiuEm: p.saiu_em ? p.saiu_em.toISOString() : null,
+  canceladoEm: p.cancelado_em ? p.cancelado_em.toISOString() : null,
+  itens: (Array.isArray(p.itens) ? p.itens : []).map(itemAberto).filter((x): x is ItemAberto => x !== null),
+});
+
+/** A leitura da fila de uma loja: ligada ou não, desde quando a nuvem guarda, a última vez que leu e o desfecho. */
+export async function leituraDaFila(pool: pg.Pool, lojaId: string): Promise<LeituraDaCozinha> {
+  const r = await pool.query<{ ligada: boolean; guardando_desde: Date | null; lida_em: Date | null; desfecho: LeituraDaCozinha['desfecho'] }>(
+    `select exists (select 1 from regem_loja r where r.loja_id = $1 and r.acesso_tirado_em is null) as ligada,
+            c.guardando_desde, c.lida_em, c.desfecho
+       from (select 1) um
+       left join cozinha_leitura c on c.loja_id = $1`,
+    [lojaId],
+  );
+  const l = r.rows[0]!;
+  return {
+    ligada: l.ligada,
+    guardandoDesde: l.guardando_desde ? l.guardando_desde.toISOString() : null,
+    lidaEm: l.lida_em ? l.lida_em.toISOString() : null,
+    desfecho: l.desfecho,
+  };
+}
+
 /**
- * Os pedidos abertos no KDS de uma loja num instante: entraram até ele e ainda não tinham saído nem sido cancelados.
- * O que nunca saiu deixa de contar 60 min depois de entrar (BA-5). Na ordem de entrada. `entrouAte` (o treino
- * automático, B3) aceita também o que entrou um pouco DEPOIS do instante: a cozinha às vezes começa o lanche antes de o
- * pedido aparecer no KDS — ficar de fora dava o "sozinho" ao outro pedido (a prova com a noite real de 16/12).
- *
- * `ateOPronto` (só o treino automático): o pedido sai da BANCADA no pronto — o que vem primeiro entre ele e a saída. A
- * noite real de 21/12/2026, a primeira com o balcão no KDS: o pedido do balcão termina no pronto e quase nunca é marcado
- * como entregue; contar até a saída deixava cada um aberto os 60 min (32 pedidos por lanche, em média, em vez de 7) e,
- * com a bebida fora, o lanche das 20:24 casava sozinho com um pedido pronto desde 19:48 (ERR-184). A gaveta da pessoa
- * (B1, `contratos/pedidos-abertos-no-kds.json`) segue até a saída, com a etapa de cada um: lá, o pronto ainda aparece.
+ * Os pedidos abertos no KDS de uma loja num instante (a gaveta da pessoa, `contratos/pedidos-abertos-no-kds.json`):
+ * entraram até ele e ainda não tinham saído nem sido cancelados. O que nunca saiu deixa de contar 60 min depois de entrar
+ * (BA-5). Na ordem de entrada. O treino automático não usa esta: ele olha os que ficaram PRONTOS logo depois do lanche
+ * (`pedidosProntosLogoDepois`, ERR-185).
  */
-export async function pedidosAbertos(
-  pool: pg.Pool,
-  lojaId: string,
-  em: Date,
-  entrouAte: Date = em,
-  { ateOPronto = false }: { ateOPronto?: boolean } = {},
-): Promise<{ pedidos: PedidoAberto[]; leitura: LeituraDaCozinha }> {
+export async function pedidosAbertos(pool: pg.Pool, lojaId: string, em: Date): Promise<{ pedidos: PedidoAberto[]; leitura: LeituraDaCozinha }> {
   const [abertos, leitura] = await Promise.all([
-    pool.query<{
-      id: string;
-      numero: number | null;
-      origem: string | null;
-      canal: string | null;
-      consumo: string | null;
-      etapa: PedidoDaFila['etapa'];
-      alterado: boolean;
-      entrou_em: Date;
-      saiu_em: Date | null;
-      cancelado_em: Date | null;
-      itens: unknown[];
-    }>(
-      `select regem_pedido_id as id, numero, origem, canal, consumo, etapa, alterado, entrou_em, saiu_em, cancelado_em, itens
+    pool.query<LinhaDoPedido>(
+      `select ${COLUNAS_DO_PEDIDO}
          from pedido_da_cozinha
         where loja_id = $1
-          and entrou_em <= $4::timestamptz
+          and entrou_em <= $2::timestamptz
           and entrou_em > $2::timestamptz - make_interval(days => 1)
-          and coalesce(case when $5::boolean then least(pronto_em, saiu_em) end, saiu_em, cancelado_em,
-                       entrou_em + make_interval(mins => $3)) > $2::timestamptz
+          and coalesce(saiu_em, cancelado_em, entrou_em + make_interval(mins => $3)) > $2::timestamptz
         order by entrou_em, regem_pedido_id`,
-      [lojaId, em.toISOString(), COZINHA.semSaidaMin, (entrouAte > em ? entrouAte : em).toISOString(), ateOPronto],
+      [lojaId, em.toISOString(), COZINHA.semSaidaMin],
     ),
-    pool.query<{ ligada: boolean; guardando_desde: Date | null; lida_em: Date | null; desfecho: LeituraDaCozinha['desfecho'] }>(
-      `select exists (select 1 from regem_loja r where r.loja_id = $1 and r.acesso_tirado_em is null) as ligada,
-              c.guardando_desde, c.lida_em, c.desfecho
-         from (select 1) um
-         left join cozinha_leitura c on c.loja_id = $1`,
-      [lojaId],
-    ),
+    leituraDaFila(pool, lojaId),
   ]);
-  const l = leitura.rows[0]!;
-  return {
-    pedidos: abertos.rows.map((p) => ({
-      id: p.id,
-      numero: p.numero,
-      origem: p.origem,
-      canal: p.canal,
-      consumo: p.consumo,
-      etapa: p.etapa,
-      alterado: p.alterado,
-      entrouEm: p.entrou_em.toISOString(),
-      saiuEm: p.saiu_em ? p.saiu_em.toISOString() : null,
-      canceladoEm: p.cancelado_em ? p.cancelado_em.toISOString() : null,
-      itens: (Array.isArray(p.itens) ? p.itens : []).map(itemAberto).filter((x): x is ItemAberto => x !== null),
-    })),
-    leitura: {
-      ligada: l.ligada,
-      guardandoDesde: l.guardando_desde ? l.guardando_desde.toISOString() : null,
-      lidaEm: l.lida_em ? l.lida_em.toISOString() : null,
-      desfecho: l.desfecho,
-    },
-  };
+  return { pedidos: abertos.rows.map(pedidoAberto), leitura };
+}
+
+/**
+ * De quem um lanche pode ser, para o treino automático (ERR-185): os pedidos que já tinham entrado quando ele começou (com
+ * uma folga em segundos: a cozinha às vezes começa antes de o pedido aparecer no KDS) e que ficaram PRONTOS logo depois de
+ * ele fechar — do fim até `prontoAteS` segundos depois, as duas pontas valendo. O cancelado antes de o lanche fechar não é
+ * de ninguém. O pedido sem "Pronto" no KDS nunca entra. Na ordem de entrada; `horas` limita o quanto antes ele entrou.
+ */
+export async function pedidosProntosLogoDepois(
+  pool: pg.Pool,
+  lojaId: string,
+  l: { comecou: Date; fechou: Date; folgaDaEntradaS: number; prontoAteS: number; horas: number },
+): Promise<PedidoAberto[]> {
+  const r = await pool.query<LinhaDoPedido>(
+    `select ${COLUNAS_DO_PEDIDO}
+       from pedido_da_cozinha
+      where loja_id = $1
+        and entrou_em <= $2::timestamptz + make_interval(secs => $4)
+        and entrou_em >= $2::timestamptz - make_interval(hours => $6)
+        and pronto_em between $3::timestamptz and $3::timestamptz + make_interval(secs => $5)
+        and (cancelado_em is null or cancelado_em > $3::timestamptz)
+      order by entrou_em, regem_pedido_id`,
+    [lojaId, l.comecou.toISOString(), l.fechou.toISOString(), l.folgaDaEntradaS, l.prontoAteS, l.horas],
+  );
+  return r.rows.map(pedidoAberto);
+}
+
+/** Todos os pedidos que entraram no KDS até tantas horas antes ou depois de um instante: a noite do lanche (ERR-185). */
+export async function pedidosEmVolta(pool: pg.Pool, lojaId: string, em: Date, horas: number): Promise<PedidoAberto[]> {
+  const r = await pool.query<LinhaDoPedido>(
+    `select ${COLUNAS_DO_PEDIDO}
+       from pedido_da_cozinha
+      where loja_id = $1
+        and entrou_em between $2::timestamptz - make_interval(hours => $3) and $2::timestamptz + make_interval(hours => $3)
+      order by entrou_em, regem_pedido_id`,
+    [lojaId, em.toISOString(), horas],
+  );
+  return r.rows.map(pedidoAberto);
 }

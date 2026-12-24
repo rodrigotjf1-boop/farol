@@ -41,9 +41,10 @@ function pedidosIncertos(numeros: Array<number | null>, alvo: AlvoDoFarol | null
 
 /**
  * Os chips da linha do lanche pelo treino automático. Nulo = sem marca, ou a amostra sem a fila (`sem_fila`): a linha fica
- * como sempre (o palpite e o motivo da fila). `parteDaFicha`: a trava dos 40% (a mesma da API, no cartão).
+ * como sempre (o palpite e o motivo da fila). `parteDaFicha` e `coincidencia`: as travas dos 40% e dos 20% (as mesmas da
+ * API, no cartão).
  */
-export function chipsDoFarol(l: Pick<LancheNaFila, 'peloFarol' | 'peloFarolDetalhe'>, parteDaFicha = 0.4): ChipDoFarol[] | null {
+export function chipsDoFarol(l: Pick<LancheNaFila, 'peloFarol' | 'peloFarolDetalhe'>, parteDaFicha = 0.4, coincidencia = 0.2): ChipDoFarol[] | null {
   const d = l.peloFarolDetalhe ?? {};
   const leu: ChipDoFarol[] = d.alvo ? [{ tom: 'neutro', texto: textoDoAlvoDoFarol(d.alvo) }] : [];
   switch (l.peloFarol) {
@@ -64,6 +65,8 @@ export function chipsDoFarol(l: Pick<LancheNaFila, 'peloFarol' | 'peloFarolDetal
   switch (d.motivo) {
     case 'sem_video':
       return [{ tom: 'neutro', texto: 'sem o vídeo dos passos: confira pela ficha' }];
+    case 'nenhum_pronto':
+      return [{ tom: 'atencao', texto: 'nenhum pedido ficou pronto no KDS logo depois dele' }];
     case 'nenhum_cabe':
       return [{ tom: 'atencao', texto: 'nenhum pedido bate' }];
     case 'mais_de_um': {
@@ -93,6 +96,12 @@ export function chipsDoFarol(l: Pick<LancheNaFila, 'peloFarol' | 'peloFarolDetal
       const precisa = Math.round(parteDaFicha * 100);
       const viu = d.alvo ? Math.min(Math.round(d.alvo.parte * 100), precisa - 1) : null;
       return [...leu, { tom: 'atencao', texto: `viu ${viu !== null ? `${viu}%` : 'pouco'} da ficha (precisa de ${precisa}%)` }];
+    }
+    case 'coincidencia': {
+      // como no "pouco visto": a chance arredondada nunca diz que é a do limite ("20%… o limite é 20%")
+      const limite = Math.round(coincidencia * 100);
+      const chance = d.coincidencia ? Math.max(Math.round(d.coincidencia.chance * 100), limite + 1) : null;
+      return [...leu, { tom: 'atencao', texto: chance !== null ? `${chance}% de chance de ser coincidência (o limite é ${limite}%)` : 'pode ser coincidência' }];
     }
     default:
       return leu.length ? leu : null;

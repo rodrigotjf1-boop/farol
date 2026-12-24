@@ -66,7 +66,7 @@ import {
   type MetadeLida,
 } from '../treino.js';
 import { decidirPeloFarol, detalheDaMarca, marcaDoLanche, resumoDaNoite, TIRADO_PELO_FAROL, TREINO_AUTOMATICO, type PeloFarol } from '../treino-automatico.js';
-import { AUDITORIA_UM_EM, NOTA_SEM_DUVIDA, PARTE_DA_FICHA } from '../bancada/regra-da-bancada.js';
+import { AUDITORIA_UM_EM, CHANCE_DE_COINCIDENCIA, NOTA_SEM_DUVIDA, PARTE_DA_FICHA } from '../bancada/regra-da-bancada.js';
 import { aindaEDaLoja, GRAVACAO, lerAndamento, lerNovaGravacao, SQL_DO_QUE_A_LOJA_APAGA } from '../treino-gravacao.js';
 import { chaveDeHoje, DECISOES, sugestoesDoTreino, type DecisaoDaSugestao, type Sugestao } from '../treino-sugestoes.js';
 import { sessaoDe, type Sessao } from './sessao.js';
@@ -1141,6 +1141,9 @@ export function rotasDoTreino(app: FastifyInstance, pool: pg.Pool): void {
         parteDaFicha: PARTE_DA_FICHA,
         notaSemDuvida: NOTA_SEM_DUVIDA,
         auditoriaUmEm: AUDITORIA_UM_EM,
+        /** ERR-185: o pedido tem de ficar pronto até tantos segundos depois de o lanche fechar, e a chance de coincidência. */
+        prontoAteS: TREINO_AUTOMATICO.prontoDepoisDoFimS,
+        coincidencia: CHANCE_DE_COINCIDENCIA,
         amostraSemFila: TREINO_AUTOMATICO.amostraSemFila,
         diasParaConferir: TREINO_AUTOMATICO.diasParaConferir,
         porNoite: TREINO_AUTOMATICO.porNoiteLigado,

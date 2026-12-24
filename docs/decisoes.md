@@ -11747,3 +11747,65 @@ ingrediente" (só o pão visto), 23 "nenhum cabe" e 45 "mais de um" (muitos trio
 bancada do ímpar. Para o Farol usar isso: o Regem mandar na fila o lado de cada pedido (a paridade da senha, sem a
 senha), o Regem saber quando a divisão está ligada (hoje só a tela do KDS sabe) e, no console, "esta câmera = lado
 ímpar" — com protótipo antes.
+
+## 23/12/2026 · B3: o lanche é do pedido que ficou pronto logo depois dele, e a coincidência fica para a pessoa (correção; ERR-185; sem migration)
+
+**O que aconteceu:** a noite de 22/12 subiu inteira (197 lanches, 358 pedidos no KDS) e a regra corrigida em 22/12
+confirmava 11 deles sozinha. Antes de comemorar, a conta foi refeita com um CONTROLE: a mesma fila, nos mesmos horários e
+do mesmo tamanho, com os itens EMBARALHADOS entre os pedidos da noite — o que ainda se confirma ali é coincidência. Nas
+duas noites (21 e 22/12), **17** confirmados com a fila de verdade e **16,2** com a embaralhada (ERR-185). O "1 → 6,
+conferidos um a um" do registro de 22/12 não provava nada: a conferência olhou os horários, e com sete pedidos abertos por
+lanche sempre há um com o horário que serve.
+
+**Por quê:**
+- a leitura da câmera é pobre: "blend e queijo" cabe em um de cada três lanches da noite. Achar UM pedido aberto em que ela
+  cabe não prova que o lanche é dele;
+- "aberto no KDS no começo do lanche" diz pouco: o pedido do balcão espera a vez, e os outros abertos naquele minuto são
+  tão candidatos quanto o certo;
+- o que diz de quem é o lanche é o FIM: quem monta termina o lanche e o pedido fica pronto. Nas duas noites, o pedido em
+  que a leitura cabe fica pronto de 15 a 60 segundos depois de o lanche fechar, de 2 a 14 vezes mais do que o acaso;
+  passados os 90 segundos, tanto quanto ele.
+
+**A correção** (a regra da nuvem e os textos do cartão e da lista; sem migration, sem pacote novo da loja):
+- **o lanche só pode ser de um pedido que ficou PRONTO no KDS do fim dele até 90 s depois** (as duas pontas valem), que já
+  tinha entrado quando ele começou (com a folga de 60 s de antes) e não foi cancelado antes de ele fechar. O pedido sem
+  "Pronto" nunca entra. Nenhum pedido assim: para a pessoa, com o porquê novo "nenhum pedido ficou pronto no KDS logo
+  depois dele";
+- **a coincidência fica para a pessoa**: para o que passou no resto da regra, a nuvem conta em que parte dos lanches da
+  noite (12 h antes e depois) a leitura cabe e a chance de ela caber, por acaso, em um dos lanches dos pedidos olhados.
+  Acima de **20%**, fica para a pessoa, com o lanche que a regra achou e a chance ("26% de chance de ser coincidência");
+- **a fila vale** se a nuvem leu o Regem depois do último instante em que o pedido ainda podia ficar pronto (o fim do
+  lanche + 90 s);
+- **o que a regra anterior confirmou passa pela de agora** (`REGRA_DO_TREINO` = 2, na marca do lanche): o que passa, com o
+  mesmo lanche, segue confirmado; o resto volta para "Para conferir", com o porquê, e os exemplos que ele ensinou saem da
+  base — a loja baixa a base nova na próxima vez que pedir. Não se mexe no que alguém já conferiu de novo, no que já perdeu
+  as fotos, nem no lanche cuja fila não dá para ler agora. Roda na subida da API e de hora em hora;
+- a gaveta da pessoa (B1) não muda: segue com os pedidos abertos no começo do lanche.
+
+**O ganho medido** (pelo caminho da rota, com o Postgres e a fila real das duas noites):
+
+| Regra | Confirmou | No embaralhado |
+|---|---|---|
+| a de 22/12 (abertos no começo, até o pronto) | 17 | 16,2 |
+| **prontos até 90 s depois, chance até 20% (a adotada)** | **18** (5 + 13) | **2,5** |
+| prontos até 60 s depois, chance até 20% | 15 | 2,2 |
+| prontos até 90 s depois, chance até 30% | 23 | 5,3 |
+| prontos até 90 s depois, chance até 10% | 5 | 0,5 |
+
+O mesmo tanto de confirmados, e agora de verdade: em média, 1 em cada 7 ainda pode ser coincidência (antes, quase todos).
+O que segura o número é a leitura (nessas noites ela só bate com o pedido certo em cerca de 15% dos lanches), não a fila.
+
+**Medido e não adotado:** deixar passar o lanche com a dúvida do juiz, ou tirar os 40% da ficha (nenhum dos dois melhora);
+e usar só os pedidos de senha ímpar sem saber quando a tela do KDS foi dividida (13 confirmados contra 2,5: pior).
+
+**A regra que fica para as próximas:** decisão automática por casamento com outro sistema só vai ao ar com o CONTROLE
+embaralhado ao lado; "conferi um a um" não substitui.
+
+**Testes:** o arquivo do treino automático (28), a regra pura, os textos da lista e a cópia da regra (79), a cozinha
+guardada (17) e os vizinhos do treino, das sugestões e da base (134), contra o Postgres real num banco descartável com as 67
+migrations. Sete estragos de propósito (a janela antiga, 89 s, o cancelado contando, sem a coincidência, a noite sem fim,
+os exemplos ficando e a revisão sem olhar a fila): os testes reprovam os sete.
+
+**Próximo passo (o dono, 23/12):** a bancada da câmera monta o balcão todos os dias e o delivery de segunda a quinta; com a
+tela do KDS dividida, ela fica com os ímpares, e quem liga e desliga é a cozinha, com o 5555. O Regem passa a contar ao
+Farol o lado de cada pedido e quando a tela foi dividida; no console do Farol, "o que esta câmera vê" — com protótipo antes.

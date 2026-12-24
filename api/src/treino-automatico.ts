@@ -8,11 +8,13 @@
 //   • a loja manda todos os lanches da noite (até 200 por canal): o agente
 //     pergunta quantos em `GET /v1/agentes/treino/envio` (B3-2);
 //   • cada lanche que chega passa pela MESMA regra do "Certo" do console
-//     (`bancada/regra-da-bancada.ts`, a cópia), com os pedidos abertos no
-//     KDS no instante dele — a fila que a nuvem guarda (B1). Um par só, 40% da
-//     ficha visto, nenhum passo em dúvida: o Farol confirma sozinho, pelo
-//     mesmo caminho da conferência da pessoa (`conferencia-do-lanche.ts`);
-//     1 em 20 desses fica para a pessoa (B3-3 a B3-5);
+//     (`bancada/regra-da-bancada.ts`, a cópia), com os pedidos que ficaram
+//     PRONTOS no KDS até 90 s depois de ele fechar — a fila que a nuvem guarda
+//     (B1). Um par só, 40% da ficha visto, nenhum passo em dúvida e uma
+//     leitura que não serve em lanches demais da noite (ERR-185): o Farol
+//     confirma sozinho, pelo mesmo caminho da conferência da pessoa
+//     (`conferencia-do-lanche.ts`); 1 em 20 desses fica para a pessoa (B3-3
+//     a B3-5);
 //   • sem a fila da noite, nada sozinho: fica para a pessoa a amostra de 20
 //     por canal (a loja manda as dúvidas primeiro); o resto sai como "pulado",
 //     sem as fotos (B3-7);
@@ -20,7 +22,10 @@
 //     B3-8), pela rotina da API;
 //   • o confirmado sozinho ensina mas não mede (B3-6): as contas do acerto, a
 //     meta da B2, as sugestões e os conferidos que descem para a loja deixam
-//     de fora `pelo_farol = 'sozinho'`.
+//     de fora `pelo_farol = 'sozinho'`;
+//   • a regra ficou mais exigente (`REGRA_DO_TREINO`): o que a anterior
+//     confirmou sozinha passa pela de agora — o que não passa volta para a
+//     pessoa e deixa de ensinar (`reverOsConfirmados`).
 //
 // A regra lê a fila e as fichas pelo pool, ANTES da transação do lanche
 // (V136); a marca do lanche se grava dentro dela.
@@ -29,9 +34,9 @@
 import type pg from 'pg';
 
 import { ehPao } from './bancada/passos-puros.js';
-import { treinoAutomatico, type ComboDaBase, type DecisaoDoTreino, type LancheDoTreino } from './bancada/regra-da-bancada.js';
+import { semCoincidencia, treinoAutomatico, type ComboDaBase, type DecisaoDoTreino, type LancheDoTreino } from './bancada/regra-da-bancada.js';
 import type { FichasDaLoja } from './conferencia-do-lanche.js';
-import { pedidosAbertos, type LeituraDaCozinha } from './cozinha-guardada.js';
+import { leituraDaFila, pedidosEmVolta, pedidosProntosLogoDepois, type LeituraDaCozinha } from './cozinha-guardada.js';
 import { estudarFichas } from './estudo-das-fichas.js';
 import { lerBase, type Base } from './fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase } from './ingredientes.js';
@@ -54,7 +59,23 @@ export const TREINO_AUTOMATICO = {
    * vezes começa antes de o pedido aparecer; a prova de 16/12 usou 1 min).
    */
   entradaDepoisDoComecoS: 60,
+  /**
+   * ERR-185: o lanche só pode ser de um pedido que ficou PRONTO no KDS do fim dele até este tempo depois. Medido nas noites
+   * reais de 21 e 22/12/2026 (347 lanches, 628 pedidos): o pedido em que a leitura cabe fica pronto de 15 a 60 s depois de
+   * o lanche fechar, de 2 a 14 vezes mais do que o acaso; passados os 90 s, tanto quanto o acaso.
+   */
+  prontoDepoisDoFimS: 90,
+  /** ERR-185: a noite do lanche, para a chance de coincidência: os pedidos que entraram até tantas horas antes ou depois. */
+  horasDaNoite: 12,
 };
+
+/**
+ * A versão da regra que confirma sozinha (vai na marca, `pelo_farol_detalhe.regra`; a marca sem ela é da 1). Subir quando
+ * a regra ficar MAIS exigente: o que a anterior confirmou passa pela nova na subida da API (`reverOsConfirmados`).
+ *   1 — os pedidos abertos no KDS no começo do lanche (19 a 23/12/2026);
+ *   2 — os que ficaram prontos logo depois de ele fechar, e a chance de coincidência (ERR-185).
+ */
+export const REGRA_DO_TREINO = 2;
 
 /**
  * Como o lanche passou pelo treino automático (`treino_lanche.pelo_farol`): `sozinho` = o Farol confirmou; `revisto` =
@@ -103,11 +124,11 @@ export async function fichasDaLoja(c: pg.Pool | pg.PoolClient, lojaId: string): 
 
 /**
  * B3-3: a fila guardada vale para o lanche — a loja está ligada ao Regem, a nuvem já guardava a fila antes do lanche
- * e leu de novo, com sucesso, depois que ele fechou.
+ * e leu de novo, com sucesso, depois de `ate`: o último instante em que o pedido dele ainda podia ficar pronto.
  */
-export function filaValeParaOLanche(leitura: LeituraDaCozinha, em: Date, fechou: Date): boolean {
+export function filaValeParaOLanche(leitura: LeituraDaCozinha, em: Date, ate: Date): boolean {
   if (!leitura.ligada || !leitura.guardandoDesde || !leitura.lidaEm) return false;
-  return Date.parse(leitura.guardandoDesde) <= em.getTime() && Date.parse(leitura.lidaEm) >= fechou.getTime();
+  return Date.parse(leitura.guardandoDesde) <= em.getTime() && Date.parse(leitura.lidaEm) >= ate.getTime();
 }
 
 /** O lanche que chegou da loja, como a regra precisa. */
@@ -189,16 +210,42 @@ export type DecididoPeloFarol = {
 /** Ligado: a regra do lanche, pela fila do instante dele. Desligado: nulo (o lanche fica como sempre foi). */
 export async function decidirPeloFarol(pool: pg.Pool, lojaId: string, lanche: LancheRecebido): Promise<DecididoPeloFarol | null> {
   if (!(await automaticoLigado(pool, lojaId))) return null;
+  return decidirOLanche(pool, lojaId, lanche);
+}
+
+/**
+ * A regra de um lanche, com a fila que a nuvem guardou: os pedidos que ficaram prontos logo depois de ele fechar e, para o
+ * que passou, a chance de ser coincidência na noite inteira (ERR-185).
+ */
+async function decidirOLanche(pool: pg.Pool, lojaId: string, lanche: LancheRecebido): Promise<DecididoPeloFarol> {
   const fichas = await fichasDaLoja(pool, lojaId);
   const d = await lancheParaARegra(pool, lojaId, fichas, lanche);
   const em = lanche.abertoEm ?? lanche.fechouEm;
-  // a fila do começo do lanche, com o pedido que entrou logo depois (B3-3) e sem o que já ficou pronto (ERR-184); ela
-  // vale se a nuvem leu depois disso tudo
-  const ate = em ? new Date(Date.parse(em) + TREINO_AUTOMATICO.entradaDepoisDoComecoS * 1000) : null;
-  const fila = em ? await pedidosAbertos(pool, lojaId, new Date(em), ate!, { ateOPronto: true }) : null;
-  const fechou = em ? new Date(Math.max(Date.parse(lanche.fechouEm ?? em), ate!.getTime())) : null;
-  const vale = !!fila && filaValeParaOLanche(fila.leitura, new Date(em!), fechou!);
-  return { fichas, regra: treinoAutomatico(d, vale ? fila.pedidos : []), semFila: !vale, em, leitura: fila?.leitura ?? null };
+  if (!em) return { fichas, regra: treinoAutomatico(d, []), semFila: true, em, leitura: null };
+  const comecou = new Date(em);
+  const fechou = new Date(Math.max(Date.parse(lanche.fechouEm ?? em), comecou.getTime()));
+  // a leitura ANTES dos pedidos: o que ela diz que a nuvem já leu está neles
+  const leitura = await leituraDaFila(pool, lojaId);
+  const { entradaDepoisDoComecoS, prontoDepoisDoFimS, horasDaNoite } = TREINO_AUTOMATICO;
+  const vale = filaValeParaOLanche(leitura, comecou, new Date(fechou.getTime() + prontoDepoisDoFimS * 1000));
+  if (!vale) return { fichas, regra: treinoAutomatico(d, []), semFila: true, em, leitura };
+  const olhados = await pedidosProntosLogoDepois(pool, lojaId, {
+    comecou,
+    fechou,
+    folgaDaEntradaS: entradaDepoisDoComecoS,
+    prontoAteS: prontoDepoisDoFimS,
+    horas: horasDaNoite,
+  });
+  const regra = treinoAutomatico(d, olhados);
+  // a noite inteira só para o que passou: são poucos lanches por noite
+  const passou = regra.decisao === 'sozinho' || regra.decisao === 'auditoria';
+  return {
+    fichas,
+    regra: passou ? semCoincidencia(d, regra, olhados, await pedidosEmVolta(pool, lojaId, comecou, horasDaNoite)) : regra,
+    semFila: false,
+    em,
+    leitura,
+  };
 }
 
 /**
@@ -215,16 +262,119 @@ export async function marcaDoLanche(cliente: pg.PoolClient, gravacaoId: string, 
   return r.rows[0]!.n < TREINO_AUTOMATICO.amostraSemFila ? 'sem_fila' : 'fora_da_amostra';
 }
 
-/** O porquê guardado com a marca (`pelo_farol_detalhe`): o instante, o lanche que a regra achou, o porquê e a fila. */
+const comTresCasas = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * O porquê guardado com a marca (`pelo_farol_detalhe`): o instante, a versão da regra, o lanche que ela achou, o porquê, a
+ * chance de ser coincidência e a fila.
+ */
 export function detalheDaMarca(d: DecididoPeloFarol, problema: string | null = null): Record<string, unknown> {
   const r = d.regra;
+  const c = r.decisao === 'sem_ingrediente' ? undefined : r.coincidencia;
   return {
     em: d.em,
+    regra: REGRA_DO_TREINO,
     ...(r.decisao === 'para_voce' ? { motivo: r.motivo, pares: r.pares, numeros: r.numeros, passo: r.passo } : {}),
     ...(r.decisao !== 'sem_ingrediente' && r.alvo ? { alvo: r.alvo } : {}),
+    ...(c ? { coincidencia: { serveEm: comTresCasas(c.serveEm), olhados: c.olhados, chance: comTresCasas(c.chance) } } : {}),
     ...(d.semFila ? { semFila: d.leitura ? { ligada: d.leitura.ligada, guardandoDesde: d.leitura.guardandoDesde, lidaEm: d.leitura.lidaEm } : null } : {}),
     ...(problema ? { problema } : {}),
   };
+}
+
+/** O lanche (`l`) que uma regra anterior à de agora (`$1`) confirmou sozinha. A marca sem a versão é da primeira. */
+const DA_REGRA_ANTERIOR = `l.situacao = 'conferido' and l.pelo_farol = 'sozinho' and coalesce((l.pelo_farol_detalhe ->> 'regra')::int, 1) < $1`;
+
+/**
+ * ERR-185: a regra ficou mais exigente, e o que a anterior confirmou SOZINHA passa pela de agora. O que passa, com o mesmo
+ * lanche, fica confirmado (com a versão nova na marca); o resto volta para a pessoa, com o porquê, e os exemplos que ele
+ * ensinou saem da base — a loja baixa a base nova na próxima vez que pedir. O que alguém já conferiu de novo (`revisto`)
+ * não se mexe. Fica para outra vez o lanche cuja fila não dá para ler agora (a loja desligada do Regem: não saber não é
+ * "não bate"), e fica como está o que já perdeu as fotos (30 dias): ninguém teria o que conferir.
+ *
+ * Roda na subida da API e de hora em hora, em qualquer réplica: cada lanche se decide fora da transação e se grava numa
+ * instrução só, se ainda estiver confirmado pela regra anterior. O defeito de um lanche não segura os outros.
+ */
+export async function reverOsConfirmados(
+  pool: pg.Pool,
+  /** `lojas`: só estas. Ausente = todas — é assim que o servidor chama. */
+  opcoes: { lojas?: string[]; aoFalhar?: (erro: unknown, lancheId: string) => void } = {},
+): Promise<{ vistos: number; voltaram: number }> {
+  const contas = { vistos: 0, voltaram: 0 };
+  let depoisDe = '00000000-0000-0000-0000-000000000000';
+  for (;;) {
+    const { rows } = await pool.query<{
+      id: string;
+      loja_id: string;
+      gravacao: string;
+      chave: string;
+      aberto_em: Date | null;
+      fechou_em: Date | null;
+      leitura: { etapas?: EtapaLida[]; pecas?: number | null } | null;
+      produto: string | null;
+      quadros: number;
+    }>(
+      `select l.id, l.loja_id, g.chave as gravacao, l.chave, l.aberto_em, l.fechou_em, l.leitura, l.produto, q.n as quadros
+         from treino_lanche l
+         join treino_gravacao g on g.id = l.gravacao_id
+         join lateral (select count(*)::int as n from treino_quadro where lanche_id = l.id) q on q.n > 0
+        where ${DA_REGRA_ANTERIOR} and l.id > $2 and ($3::uuid[] is null or l.loja_id = any($3::uuid[]))
+        order by l.id
+        limit 100`,
+      [REGRA_DO_TREINO, depoisDe, opcoes.lojas ?? null],
+    );
+    if (!rows.length) return contas;
+    for (const l of rows) {
+      depoisDe = l.id;
+      try {
+        const d = await decidirOLanche(pool, l.loja_id, {
+          gravacao: l.gravacao,
+          chave: l.chave,
+          abertoEm: l.aberto_em ? l.aberto_em.toISOString() : null,
+          fechouEm: l.fechou_em ? l.fechou_em.toISOString() : null,
+          etapas: l.leitura?.etapas ?? [],
+          pecas: l.leitura?.pecas ?? null,
+          quadros: l.quadros,
+        });
+        if (d.semFila) continue;
+        const r = d.regra;
+        const passou = r.decisao === 'sozinho' || r.decisao === 'auditoria';
+        const segue = passou && l.produto !== null && chaveDoIngrediente(r.alvo.produto) === chaveDoIngrediente(l.produto);
+        const marca: PeloFarol = segue ? 'sozinho' : r.decisao === 'sem_ingrediente' ? 'sem_ingrediente' : 'para_voce';
+        if (!(await gravarARevisao(pool, l.id, marca, detalheDaMarca(d)))) continue;
+        contas.vistos += 1;
+        if (!segue) contas.voltaram += 1;
+      } catch (e) {
+        opcoes.aoFalhar?.(e, l.id);
+      }
+    }
+  }
+}
+
+/** Grava o que a regra de agora disse de um lanche confirmado pela anterior. Falso = ele já não estava assim. */
+async function gravarARevisao(pool: pg.Pool, lancheId: string, marca: PeloFarol, detalhe: Record<string, unknown>): Promise<boolean> {
+  if (marca === 'sozinho') {
+    const r = await pool.query(`update treino_lanche l set pelo_farol_detalhe = $3 where l.id = $2 and ${DA_REGRA_ANTERIOR}`, [
+      REGRA_DO_TREINO,
+      lancheId,
+      JSON.stringify(detalhe),
+    ]);
+    return (r.rowCount ?? 0) > 0;
+  }
+  const r = await pool.query<{ n: number }>(
+    `with volta as (
+       update treino_lanche l
+          set situacao = 'conferir', resposta = null, produto = null, palpite = null, acertou = null,
+              conferido_por = null, conferido_em = null, pelo_farol = $4, pelo_farol_detalhe = $3
+        where l.id = $2 and ${DA_REGRA_ANTERIOR}
+       returning l.id
+     ), exemplos as (
+       delete from base_frame b using volta v where b.lanche_id = v.id and b.origem = 'bancada' returning 1
+     )
+     select (select count(*) from volta)::int as n`,
+    [REGRA_DO_TREINO, lancheId, JSON.stringify(detalhe), marca],
+  );
+  return r.rows[0]!.n > 0;
 }
 
 /** B3-8: o que espera a pessoa há mais de 7 dias sai — pulado, sem as fotos. Devolve quantos lanches saíram. */
