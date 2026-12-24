@@ -10,13 +10,18 @@
 -- KDS do caminho, o despacho, minutos depois).
 --
 -- **pedido_da_cozinha.kds_id** — o KDS em que o pedido está, ou em que
--- terminou.
+-- terminou. NULO = o pedido não foi mandado a um KDS só (no canal que a
+-- loja não separa em estações ele aparece em todos os KDS do canal), ou o
+-- Regem não disse.
 -- **pedido_da_cozinha.passagens** — os KDS que ficaram para trás, na ordem:
 --   [{ "kdsId", "prontoEm", "lado": "par" | "impar" | null, "forcado" }].
 --   NULO = o Regem não disse (o pedido guardado antes disto, ou a versão de
 --   lá é anterior); lista vazia = ele disse que não passou por nenhum.
 -- **cozinha_leitura.kds** — os KDS da loja na última leitura que os trouxe:
---   [{ "id", "nome", "ativo" }]. Nulo = o Regem ainda não disse.
+--   [{ "id", "nome", "ativo", "canal": "balcao" | "delivery" | null,
+--      "vaiPara" }]. O canal nulo recebe os dois; "vaiPara" é o KDS
+--   seguinte, e nulo quer dizer que o pedido termina ali. A coluna nula =
+--   o Regem ainda não disse.
 --
 -- Nada muda para quem já está no ar: as colunas nascem nulas, o que desce
 -- para o computador da loja é o mesmo, e a regra do treino automático não
@@ -43,8 +48,8 @@ alter table cozinha_leitura add constraint cozinha_leitura_kds_lista
 update cozinha_leitura set versao_do_regem = null where kds is null and versao_do_regem is not null;
 
 comment on column pedido_da_cozinha.kds_id is
-  'O KDS em que o pedido está, ou em que terminou (migration 068). Nulo: a loja não separa a cozinha por KDS, ou o Regem não disse.';
+  'O KDS em que o pedido está, ou em que terminou (migration 068). Nulo: não foi mandado a um KDS só (aparece em todos os do canal dele), ou o Regem não disse.';
 comment on column pedido_da_cozinha.passagens is
   'Os KDS que ficaram para trás, na ordem, com a hora do "Pronto" de cada um e o lado da tela dividida (migration 068). Nulo: o Regem não disse.';
 comment on column cozinha_leitura.kds is
-  'Os KDS da loja na última leitura que os trouxe: id, nome e se está ligado (migration 068).';
+  'Os KDS da loja na última leitura que os trouxe: id, nome, se está ligado, o canal e o KDS seguinte (migration 068).';

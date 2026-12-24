@@ -38,7 +38,10 @@ import { novoPedido, trocarCodigo, type ConfigDoRegem } from '../src/regem.js';
 import { subirRegemFalso, type RegemFalso } from './regem-falso.js';
 
 const FILA = JSON.parse(readFileSync(new URL('../../contratos/fila-da-cozinha.json', import.meta.url), 'utf8')) as {
-  doRegem: { kds: Array<{ id: string; nome: string; ativo: boolean }>; pedidos: Array<Record<string, any>> };
+  doRegem: {
+    kds: Array<{ id: string; nome: string; ativo: boolean; canal: string | null; vai_para: string | null }>;
+    pedidos: Array<Record<string, any>>;
+  };
 };
 const CONTRATO = JSON.parse(readFileSync(new URL('../../contratos/pedidos-abertos-no-kds.json', import.meta.url), 'utf8')) as {
   rota: string;
@@ -51,12 +54,14 @@ const CONTRATO = JSON.parse(readFileSync(new URL('../../contratos/pedidos-aberto
 };
 
 /** O caminho dos pedidos do exemplo como a nuvem guarda: o KDS em que está e os que ficaram para trás. */
-const [DESPACHO, MONTAGEM] = FILA.doRegem.kds.map((k) => k.id) as [string, string];
+const [DESPACHO, MONTAGEM] = ['Despacho', 'Montagem'].map((nome) => FILA.doRegem.kds.find((k) => k.nome === nome)!.id) as [string, string];
 const CAMINHOS = {
   39: { kds_id: DESPACHO, passagens: [{ kdsId: MONTAGEM, prontoEm: '2026-10-15T22:27:40.000Z', lado: 'impar', forcado: false }] },
   41: { kds_id: MONTAGEM, passagens: [] },
   42: { kds_id: DESPACHO, passagens: [{ kdsId: MONTAGEM, prontoEm: '2026-10-15T22:39:20.000Z', lado: null, forcado: true }] },
 };
+/** …e os KDS da loja: o mesmo que veio, com o seguinte pelo nome daqui. */
+const guardados = (kds: typeof FILA.doRegem.kds) => kds.map(({ vai_para, ...k }) => ({ ...k, vaiPara: vai_para }));
 
 describe('fila guardada: o contrato e as contas', () => {
   it('as chaves do exemplo são as do contrato, e os desfechos são os da rotina', () => {
@@ -98,7 +103,12 @@ describe('fila guardada: o contrato e as contas', () => {
 
   it('o caminho nos KDS: os do exemplo do contrato, com os KDS da loja', () => {
     const { kds, porPedido } = caminhosDaFila(FILA.doRegem);
-    assert.deepEqual(kds, FILA.doRegem.kds);
+    assert.deepEqual(kds, guardados(FILA.doRegem.kds));
+    assert.deepEqual(kds!.map((k) => [k.nome, k.canal, k.vaiPara]), [
+      ['Despacho', null, null],
+      ['Fritadeira delivery', 'delivery', null],
+      ['Montagem', null, DESPACHO],
+    ]);
     const { pedidos } = pedidosParaGuardar(filaParaOAgente(FILA.doRegem)!, porPedido);
     assert.deepEqual(Object.fromEntries(pedidos.map((p) => [p.numero, { kds_id: p.kds_id, passagens: p.passagens }])), CAMINHOS);
   });
@@ -119,10 +129,23 @@ describe('fila guardada: o contrato e as contas', () => {
     ];
     p41!.kds_id = 7;
     const { kds, porPedido } = caminhosDaFila({
-      kds: [{ id: 'k1', nome: 'Montagem' }, { id: 'k1', nome: 'Montagem nova', ativo: false }, { id: 'k4', nome: ' ' }, { nome: 'Sem id' }, 3],
+      kds: [
+        { id: 'k1', nome: 'Montagem', canal: 'balcao' },
+        { id: 'k1', nome: 'Montagem nova', ativo: false },
+        { id: 'k2', nome: 'Chapa', canal: 'salao', vai_para: 7 },
+        { id: 'k3', nome: 'Fritadeira', canal: 'balcao', vai_para: 'k1' },
+        { id: 'k4', nome: ' ' },
+        { nome: 'Sem id' },
+        3,
+      ],
       pedidos: [p39, p41, p42, 'um pedido', { passagens: [] }],
     });
-    assert.deepEqual(kds, [{ id: 'k1', nome: 'Montagem nova', ativo: false }], 'um KDS por id, o último vence');
+    const semCanal = { canal: null, vaiPara: null };
+    assert.deepEqual(kds, [
+      { id: 'k1', nome: 'Montagem nova', ativo: false, ...semCanal }, // um KDS por id: o último vence
+      { id: 'k2', nome: 'Chapa', ativo: true, ...semCanal }, // canal e destino que não se conhecem: não disse
+      { id: 'k3', nome: 'Fritadeira', ativo: true, canal: 'balcao', vaiPara: 'k1' },
+    ]);
     assert.deepEqual([...porPedido.keys()], [p39!.id, p41!.id], 'o pedido sem a lista não está no mapa');
     const { pedidos } = pedidosParaGuardar(filaParaOAgente({ pedidos: [p39, p41, p42] })!, porPedido);
     assert.deepEqual(
@@ -426,7 +449,7 @@ describe('fila guardada: a rotina e a rota do console', { skip: !URL_DO_BANCO &&
     await agora(l.lojaId);
     await volta([l.tenantId]);
     assert.deepEqual(await caminhos(), CAMINHOS);
-    assert.deepEqual(await osKds(), FILA.doRegem.kds);
+    assert.deepEqual(await osKds(), guardados(FILA.doRegem.kds));
 
     // O 41 ficou pronto na montagem e seguiu para o despacho: a etapa volta a "recebido", e a passagem entra. Um KDS foi desligado.
     const seguiu = { kds_id: MONTAGEM, pronto_em: '2026-10-15T22:43:00.000Z', lado: 'impar', forcado: false };
@@ -436,7 +459,7 @@ describe('fila guardada: a rotina e a rota do console', { skip: !URL_DO_BANCO &&
     await volta([l.tenantId]);
     const seguido = { kds_id: DESPACHO, passagens: [{ kdsId: MONTAGEM, prontoEm: '2026-10-15T22:43:00.000Z', lado: 'impar', forcado: false }] };
     assert.deepEqual(await caminhos(), { ...CAMINHOS, 41: seguido });
-    assert.deepEqual(await osKds(), kds);
+    assert.deepEqual(await osKds(), guardados(kds));
 
     // O Regem voltou à versão de antes: o pedido anda, e o caminho e os KDS ficam como se sabia.
     falso.fila(regemLojaId, [{ ...semCaminho(p41!), status: 'pronto', pronto_em: '2026-10-15T22:44:30.000Z' }]);
@@ -446,7 +469,7 @@ describe('fila guardada: a rotina e a rota do console', { skip: !URL_DO_BANCO &&
     const etapa = await pool.query('select etapa from pedido_da_cozinha where loja_id = $1 and numero = 41', [l.lojaId]);
     assert.equal(etapa.rows[0].etapa, 'pronto');
     assert.deepEqual(await caminhos(), { ...CAMINHOS, 41: seguido });
-    assert.deepEqual(await osKds(), kds);
+    assert.deepEqual(await osKds(), guardados(kds));
   });
 
   it('religada a outra loja do Regem: lê a fila inteira, sem a versão da ligação de antes', async () => {

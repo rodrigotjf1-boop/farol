@@ -178,8 +178,22 @@ export function filaParaOAgente(corpo: unknown): FilaDaCozinha | null {
 
 export const LADOS_DA_TELA = ['par', 'impar'] as const;
 
-/** Um KDS da loja. O desligado também vem: um pedido guardado pode ter passado por ele. */
-export type KdsDaCozinha = { id: string; nome: string; ativo: boolean };
+export const CANAIS_DO_KDS = ['balcao', 'delivery'] as const;
+
+/**
+ * Um KDS da loja. O desligado também vem: um pedido guardado pode ter passado por ele.
+ *
+ * `canal` (os pedidos que ele recebe; nulo = os dois) e `vaiPara` (o KDS seguinte; nulo = o pedido termina ali) dizem de quem é
+ * o pedido SEM KDS: no canal que a loja não separa em estações, o mesmo pedido aparece em todos os KDS do canal, e o Regem não
+ * grava qual o terminou. O KDS que manda para outro sempre deixa passagem.
+ */
+export type KdsDaCozinha = {
+  id: string;
+  nome: string;
+  ativo: boolean;
+  canal: (typeof CANAIS_DO_KDS)[number] | null;
+  vaiPara: string | null;
+};
 
 /** O "Pronto" de um pedido num KDS que já ficou para trás: é a hora de quem montou ali. */
 export type PassagemNoKds = {
@@ -208,7 +222,8 @@ export function caminhosDaFila(corpo: unknown): { kds: KdsDaCozinha[] | null; po
     for (const k of corpo.kds) {
       const id = ehObjeto(k) ? texto(k.id, 64) : null;
       const nome = ehObjeto(k) ? texto(k.nome, 120) : null;
-      if (ehObjeto(k) && id && nome) porId.set(id, { id, nome, ativo: k.ativo !== false });
+      if (!ehObjeto(k) || !id || !nome) continue;
+      porId.set(id, { id, nome, ativo: k.ativo !== false, canal: umDe(CANAIS_DO_KDS, k.canal), vaiPara: texto(k.vai_para, 64) });
     }
     kds = [...porId.values()];
   }

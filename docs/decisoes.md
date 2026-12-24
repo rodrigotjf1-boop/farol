@@ -11825,7 +11825,11 @@ novos): os KDS da loja (`kds`), o KDS em que o pedido está (`kds_id`) e os que 
 o lado da tela (`passagens`).
 
 **O que entra agora, sem mudar tela nem regra** (migration 068):
-- a nuvem guarda, com cada pedido, o KDS em que ele está e as passagens; e, por loja, a lista dos KDS com o nome;
+- a nuvem guarda, com cada pedido, o KDS em que ele está e as passagens; e, por loja, a lista dos KDS com o nome, o canal
+  que cada um atende e para qual ele manda o pedido;
+- **o canal é o que diz de quem é o pedido sem KDS**: a loja pode separar o balcão em estações e o delivery não. Aí o pedido
+  da entrega aparece em todos os KDS do delivery, o primeiro "Pronto" o termina e o Regem não grava qual foi (nas duas noites
+  medidas, nenhum pedido da entrega tem KDS). Escolher o KDS da montagem do delivery vai contar os pedidos do canal dele;
 - **"o Regem não disse" não é "nenhum"**: o pedido que veio sem o caminho (a versão de lá é anterior, ou voltou a ser) não
   apaga o que já se sabia dele. Nulo e lista vazia são coisas diferentes, e a regra vai precisar saber qual é;
 - **nada disso desce para o computador da loja**, e a versão da fila dela não muda: o caminho é para a regra, que roda na
