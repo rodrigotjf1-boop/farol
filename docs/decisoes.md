@@ -11809,3 +11809,50 @@ os exemplos ficando e a revisão sem olhar a fila): os testes reprovam os sete.
 **Próximo passo (o dono, 23/12):** a bancada da câmera monta o balcão todos os dias e o delivery de segunda a quinta; com a
 tela do KDS dividida, ela fica com os ímpares, e quem liga e desliga é a cozinha, com o 5555. O Regem passa a contar ao
 Farol o lado de cada pedido e quando a tela foi dividida; no console do Farol, "o que esta câmera vê" — com protótipo antes.
+
+## 23/12/2026 · Os pedidos desta bancada: o caminho do pedido nos KDS fica guardado (migration 068), e o protótipo da escolha (a aprovar)
+
+**O pedido do dono:** a câmera filma uma bancada só. Conforme o dia, ela monta os pedidos de um KDS ou de dois; quando a
+cozinha divide a tela do KDS em pares e ímpares (o 5555, por quem está montando), ela fica com um dos lados. O treino
+automático comparava cada lanche com os pedidos da loja inteira, também os que nunca passaram ali.
+
+**O que faltava era o dado, e ele é do Regem:**
+- a hora que a fila trazia era a do ÚLTIMO KDS do caminho (o despacho), de dois a quatro minutos depois da de quem montou;
+- quem divide a tela é a cozinha, na hora: só o Regem sabe se, no "Pronto" daquele pedido, ela estava dividida.
+
+O Regem passa a mandar os dois na mesma fila de sempre (`GET /integracao/producao`, a v2.2 do contrato de lá, só campos
+novos): os KDS da loja (`kds`), o KDS em que o pedido está (`kds_id`) e os que ficaram para trás com a hora do "Pronto" e
+o lado da tela (`passagens`).
+
+**O que entra agora, sem mudar tela nem regra** (migration 068):
+- a nuvem guarda, com cada pedido, o KDS em que ele está e as passagens; e, por loja, a lista dos KDS com o nome;
+- **"o Regem não disse" não é "nenhum"**: o pedido que veio sem o caminho (a versão de lá é anterior, ou voltou a ser) não
+  apaga o que já se sabia dele. Nulo e lista vazia são coisas diferentes, e a regra vai precisar saber qual é;
+- **nada disso desce para o computador da loja**, e a versão da fila dela não muda: o caminho é para a regra, que roda na
+  nuvem. O agente não baixaria a fila de novo a cada passagem;
+- a passagem sem a hora com fuso fica de fora (V29), e a que o despacho liberou no lugar do KDS (`forcado`) é guardada com
+  a marca: a hora dela não é a de quem montou.
+
+**O protótipo** (`mockups/farol-pedidos-da-bancada.html`) traz a escolha da bancada, a regra nova e a lista de quem confere,
+com as decisões PB-1 a PB-9. A tela e a regra só entram com o "aprovado" do dono.
+
+**O que as duas noites com KDS mostram** (a mesma prova com o controle embaralhado da ERR-185, com a hora da montagem lida
+do histórico do Regem):
+
+| Regra | Confirmou | No embaralhado |
+|---|---|---|
+| a de hoje: pronto no último KDS, até 90 s depois do fim, chance até 20% | 18 | 2,5 |
+| **pronto na montagem, de 30 s antes a 30 s depois do fim, chance até 20% (a proposta, PB-4)** | **24** | **2,1** |
+| a mesma janela, chance até 30% | 36 | 5 |
+
+- o pedido em que a leitura cabe é o MAIS PERTO do fim do lanche 60 vezes, contra 13 por acaso; do terceiro mais perto em
+  diante, nada acima do acaso. Daí a lista pela proximidade (PB-8) — sem marcar nada só pela hora: quem confere no
+  automático ensinaria errado;
+- olhar só o mais perto não melhora a regra (26 contra 2,5). O que segura o número é a leitura da câmera, que só bate com o
+  pedido certo em 1 de cada 6 lanches;
+- o lado da tela não dá para medir nessas noites: ninguém o gravava.
+
+**Testes:** o caminho lido do exemplo do contrato, o torto e o "não disse", o que a nuvem guarda quando o pedido anda de KDS e
+quando o Regem volta à versão de antes, e que nada disso desce para a loja (43 nos dois arquivos, com os que já existiam; mais
+285 vizinhos), contra o Postgres real num banco descartável com as 68 migrations. Oito estragos de propósito: os testes
+reprovam os oito. A migration aplicada de novo não muda nada.

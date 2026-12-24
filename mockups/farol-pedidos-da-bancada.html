@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Farol · Pedidos desta bancada</title>
+<meta name="claude:search" content="Protótipo navegável do console do Farol: a loja diz quais pedidos são montados na bancada que a câmera vê, por KDS, por dia da semana e pelo lado da tela dividida (pares ou ímpares). Tem o cartão do treino automático, a gaveta para escolher, a lista de pedidos de quem confere um lanche e as notas com as decisões.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800;900&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* =====================================================================
+   Protótipo: os pedidos desta bancada (23/12/2026) — Treinamento do console.
+   Os estilos das peças vêm do protótipo aprovado farol-bancada-pintada.html
+   (tokens de web/app/globals.css, os dois temas pelo data-tema como o
+   console). Toda classe leva o prefixo pdb- (V47).
+   ===================================================================== */
+:root {
+  color-scheme: light;
+  --fundo: 243 241 234; --painel: 255 255 255; --painel-2: 234 230 219; --realce: 227 222 209;
+  --borda: 216 210 196; --borda-forte: 189 182 166; --tinta: 27 26 23; --suave: 98 94 86;
+  --marca: 36 34 31; --sobre-marca: 243 241 234; --facho: 242 179 0; --facho-tinta: 122 86 0;
+  --facho-leve: 252 239 196; --ok: 47 122 44; --ok-leve: 226 241 222; --critico: 194 50 30;
+  --critico-leve: 251 228 222; --graf-ok: 158 205 150; --graf-na: 210 204 190;
+  --sombra-1: 0 1px 2px rgb(27 26 23 / 0.07), 0 6px 16px -10px rgb(27 26 23 / 0.25);
+  --sombra-2: 0 18px 40px -16px rgb(27 26 23 / 0.4);
+  --veu: rgb(20 18 16 / 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema='claro']) {
+    color-scheme: dark;
+    --fundo: 21 20 18; --painel: 35 33 29; --painel-2: 29 27 24; --realce: 46 43 38;
+    --borda: 53 50 44; --borda-forte: 74 70 62; --tinta: 243 239 230; --suave: 181 174 159;
+    --marca: 243 239 230; --sobre-marca: 21 20 18; --facho: 245 188 26; --facho-tinta: 245 188 26;
+    --facho-leve: 51 42 14; --ok: 110 196 102; --ok-leve: 24 42 22; --critico: 245 110 88;
+    --critico-leve: 56 24 20; --graf-ok: 52 104 48; --graf-na: 62 58 51;
+    --sombra-1: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+    --sombra-2: 0 18px 40px -16px rgb(0 0 0 / 0.8);
+    --veu: rgb(0 0 0 / 0.62);
+  }
+}
+:root[data-tema='escuro'] {
+  color-scheme: dark;
+  --fundo: 21 20 18; --painel: 35 33 29; --painel-2: 29 27 24; --realce: 46 43 38;
+  --borda: 53 50 44; --borda-forte: 74 70 62; --tinta: 243 239 230; --suave: 181 174 159;
+  --marca: 243 239 230; --sobre-marca: 21 20 18; --facho: 245 188 26; --facho-tinta: 245 188 26;
+  --facho-leve: 51 42 14; --ok: 110 196 102; --ok-leve: 24 42 22; --critico: 245 110 88;
+  --critico-leve: 56 24 20; --graf-ok: 52 104 48; --graf-na: 62 58 51;
+  --sombra-1: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+  --sombra-2: 0 18px 40px -16px rgb(0 0 0 / 0.8);
+  --veu: rgb(0 0 0 / 0.62);
+}
+:root[data-tema='claro'] { color-scheme: light; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100%;
+  background: rgb(var(--fundo)); color: rgb(var(--tinta));
+  font: 400 14px/1.45 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid rgb(var(--facho)); outline-offset: 2px; }
+.pdb-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pdb-ic { width: 18px; height: 18px; flex-shrink: 0; }
+.pdb-ic--p { width: 15px; height: 15px; }
+.pdb-mono { font-family: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace; font-variant-numeric: tabular-nums; }
+.pdb-ajuda { font-size: 12px; line-height: 1.45; color: rgb(var(--suave)); }
+.pdb-nome-campo { font-size: 12.5px; font-weight: 600; color: rgb(var(--tinta)); }
+
+/* ---------- a página e a moldura do protótipo ---------- */
+.pdb-pagina {
+  max-width: 1320px; margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(48px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  display: flex; flex-direction: column; gap: 18px;
+}
+@media (min-width: 640px) { .pdb-pagina { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); } }
+.pdb-moldura {
+  position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  border: 1.5px dashed rgb(var(--borda-forte)); border-radius: 18px; background: rgb(var(--painel-2));
+}
+.pdb-moldura-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pdb-selo {
+  display: inline-block; padding: 3px 9px; border-radius: 999px;
+  background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 600 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase;
+}
+.pdb-h1 { font: 900 32px/1.05 'Big Shoulders Display', 'Hanken Grotesk', sans-serif; text-transform: uppercase; letter-spacing: .005em; }
+@media (min-width: 768px) { .pdb-h1 { font-size: 40px; } }
+.pdb-moldura-texto { max-width: 84ch; color: rgb(var(--suave)); font-size: 13.5px; }
+.pdb-controles { display: flex; flex-direction: column; gap: 10px; }
+.pdb-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pdb-grupo-nome {
+  flex: 0 0 auto; min-width: 76px;
+  font: 600 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: rgb(var(--suave));
+}
+.pdb-estado {
+  min-height: 34px; max-width: 100%; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel)); color: rgb(var(--tinta));
+  font: 600 13px/1.25 'Hanken Grotesk', sans-serif; text-align: left;
+}
+.pdb-estado:hover { border-color: rgb(var(--suave)); }
+.pdb-estado[aria-pressed='true'] { background: rgb(var(--marca)); border-color: rgb(var(--marca)); color: rgb(var(--sobre-marca)); }
+.pdb-explica { padding: 10px 12px; border-radius: 10px; background: rgb(var(--painel)); border: 1px solid rgb(var(--borda)); font-size: 13px; }
+
+/* ---------- peças do console (pecas.tsx, botao.tsx) ---------- */
+.pdb-cartao { min-width: 0; border-radius: 22px; border: 1px solid rgb(var(--borda) / .6); background: rgb(var(--painel)); box-shadow: var(--sombra-1); }
+.pdb-botao {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; max-width: 100%; padding: 4px 16px; border-radius: 999px; border: 1px solid transparent;
+  font: 800 15px/1.25 'Big Shoulders Display', 'Hanken Grotesk', sans-serif; letter-spacing: .05em; text-transform: uppercase;
+  text-align: center; white-space: normal;
+}
+@media (max-width: 767px) { .pdb-botao { min-height: 44px; } }
+.pdb-botao--primario { background: rgb(var(--marca)); color: rgb(var(--sobre-marca)); }
+.pdb-botao--secundario { background: rgb(var(--painel)); color: rgb(var(--tinta)); border-color: rgb(var(--borda-forte)); box-shadow: var(--sombra-1); }
+.pdb-botao--fantasma { background: transparent; color: rgb(var(--tinta)); }
+.pdb-botao--fantasma:hover { background: rgb(var(--realce)); }
+.pdb-botao--mini { min-height: 32px; padding: 3px 12px; font-size: 14px; }
+@media (max-width: 767px) { .pdb-botao--mini { min-height: 40px; } }
+.pdb-botao--icone { width: 40px; min-width: 40px; padding: 0; }
+@media (max-width: 767px) { .pdb-botao--icone { width: 44px; min-width: 44px; } }
+.pdb-botao[aria-pressed='true'] { background: rgb(var(--marca)); color: rgb(var(--sobre-marca)); border-color: rgb(var(--marca)); }
+.pdb-botao:disabled { cursor: not-allowed; background: rgb(var(--painel-2)); color: rgb(var(--suave)); border: 1px dashed rgb(var(--borda-forte)); box-shadow: none; }
+.pdb-kbd {
+  display: inline-block; padding: 0 6px; border-radius: 6px; border: 1px solid currentColor;
+  font: 600 11px/1.5 'JetBrains Mono', monospace; letter-spacing: 0; text-transform: none;
+}
+.pdb-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 10px; border-radius: 999px;
+  font: 500 12px/1.35 'Hanken Grotesk', sans-serif; overflow-wrap: anywhere;
+}
+.pdb-chip--neutro { background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.pdb-chip--ok { background: rgb(var(--ok-leve)); color: rgb(var(--ok)); }
+.pdb-chip--atencao { background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.pdb-chip--critico { background: rgb(var(--critico-leve)); color: rgb(var(--critico)); }
+.pdb-chip--vazado { color: rgb(var(--suave)); box-shadow: inset 0 0 0 1px rgb(var(--borda-forte)); }
+.pdb-chip--exemplo {
+  background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 600 11px/1.4 'JetBrains Mono', monospace; letter-spacing: .06em; text-transform: uppercase;
+}
+.pdb-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.pdb-alerta { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+.pdb-alerta > .pdb-ic { margin-top: 1px; }
+.pdb-alerta-texto { min-width: 0; flex: 1 1 auto; }
+.pdb-alerta b { font-weight: 600; }
+.pdb-alerta--neutro { border: 1px solid rgb(var(--borda)); background: rgb(var(--painel-2)); color: rgb(var(--suave)); }
+.pdb-alerta--atencao { background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.pdb-alerta--critico { background: rgb(var(--critico-leve)); color: rgb(var(--critico)); }
+.pdb-alerta--ok { background: rgb(var(--ok-leve)); color: rgb(var(--ok)); }
+.pdb-vazio {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px; text-align: center;
+  border: 1.5px dashed rgb(var(--borda-forte)); border-radius: 22px;
+}
+.pdb-vazio-icone { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.pdb-vazio-titulo { font: 900 28px/1.05 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+@media (min-width: 768px) { .pdb-vazio-titulo { font-size: 34px; } }
+.pdb-vazio-texto { max-width: 56ch; color: rgb(var(--suave)); }
+.pdb-osso {
+  display: block; border-radius: 10px;
+  background: linear-gradient(90deg, rgb(var(--realce)) 25%, rgb(var(--painel-2)) 45%, rgb(var(--realce)) 65%);
+  background-size: 300% 100%; animation: pdb-brilho 1.4s ease-in-out infinite;
+}
+@keyframes pdb-brilho { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.pdb-entrada {
+  min-height: 40px; width: 100%; max-width: 320px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel)); color: rgb(var(--tinta)); font-size: 14px;
+}
+.pdb-entrada:hover { border-color: rgb(var(--suave)); }
+
+/* ---------- o console: cabeçalho, abas, segmentado ---------- */
+.pdb-console { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pdb-trilha { font: 500 12px/1.4 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.pdb-cab { display: flex; flex-direction: column; gap: 8px; }
+.pdb-cab-sobre {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 500 11px/1.3 'JetBrains Mono', monospace; letter-spacing: .1em; text-transform: uppercase; color: rgb(var(--suave));
+}
+.pdb-cab-titulo {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  font: 900 40px/1 'Big Shoulders Display', sans-serif; text-transform: uppercase;
+}
+@media (min-width: 768px) { .pdb-cab-titulo { font-size: 56px; } }
+.pdb-cab-texto { max-width: 74ch; color: rgb(var(--suave)); }
+.pdb-abas { display: flex; flex-wrap: wrap; column-gap: 4px; border-bottom: 1px solid rgb(var(--borda)); }
+.pdb-aba {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  border: 0; background: none; color: rgb(var(--suave)); font: 600 14px/1.3 'Hanken Grotesk', sans-serif; white-space: nowrap;
+}
+@media (max-width: 639px) { .pdb-aba { padding: 0 10px; } }
+.pdb-aba::after {
+  content: ''; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px;
+  background: rgb(var(--facho)); transform: scaleX(0); transition: transform .2s;
+}
+.pdb-aba:hover { color: rgb(var(--tinta)); }
+.pdb-aba[aria-selected='true'] { color: rgb(var(--tinta)); }
+.pdb-aba[aria-selected='true']::after { transform: scaleX(1); }
+.pdb-aba-conta { font: 500 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.pdb-novo {
+  padding: 1px 6px; border-radius: 999px; background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta));
+  font: 700 10.5px/1.3 'Hanken Grotesk', sans-serif; letter-spacing: .06em; text-transform: uppercase;
+}
+.pdb-painel-aba { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pdb-seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.pdb-seg-op {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; max-width: 100%;
+  padding: 2px 14px; border-radius: 999px; border: 1px solid rgb(var(--borda-forte));
+  background: rgb(var(--painel)); color: rgb(var(--tinta)); box-shadow: var(--sombra-1);
+  font: 800 15px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .05em; text-transform: uppercase; text-align: center;
+}
+.pdb-seg-op[aria-pressed='true'] { transform: translateY(2px); background: rgb(var(--marca)); border-color: rgb(var(--marca)); color: rgb(var(--sobre-marca)); box-shadow: none; }
+
+/* ---------- o palco: a página por baixo, o véu e a gaveta (vira folha no estreito) ---------- */
+.pdb-palco { position: relative; display: grid; border-radius: 18px; overflow: hidden; container: palco / inline-size; }
+.pdb-atras, .pdb-veu, .pdb-gaveta { grid-area: 1 / 1; }
+.pdb-atras { padding: 2px; min-width: 0; }
+.pdb-veu { z-index: 1; background: var(--veu); }
+.pdb-gaveta {
+  z-index: 2; position: relative; display: flex; flex-direction: column; min-width: 0; width: 100%; align-self: end;
+  margin-top: 40px; border-radius: 20px 20px 0 0; background: rgb(var(--painel)); box-shadow: var(--sombra-2);
+  animation: pdb-sobe-folha 340ms cubic-bezier(.2, .8, .2, 1) backwards;
+}
+.pdb-alca { display: block; width: 44px; height: 5px; margin: 9px auto 0; border-radius: 999px; background: rgb(var(--borda-forte)); }
+@container palco (min-width: 1100px) {
+  .pdb-gaveta--larga { justify-self: end; align-self: stretch; width: min(1000px, 84%); margin-top: 0; border-radius: 16px 0 0 16px; animation-name: pdb-desliza; }
+  .pdb-gaveta--larga > .pdb-alca { display: none; }
+}
+@container palco (min-width: 768px) {
+  .pdb-gaveta--estreita { justify-self: end; align-self: stretch; width: min(480px, 100%); margin-top: 0; border-radius: 16px 0 0 16px; animation-name: pdb-desliza; }
+  .pdb-gaveta--estreita > .pdb-alca { display: none; }
+}
+@keyframes pdb-sobe-folha { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pdb-desliza { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.pdb-g-cab { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 14px; border-bottom: 1px solid rgb(var(--borda)); }
+.pdb-g-cab-texto { flex: 1 1 auto; min-width: 0; }
+.pdb-g-titulo { font: 900 26px/1 'Big Shoulders Display', sans-serif; text-transform: uppercase; padding-top: 2px; }
+.pdb-g-titulo:focus { outline: none; }
+.pdb-g-titulo:focus-visible { outline: 2px solid rgb(var(--facho)); outline-offset: 3px; }
+.pdb-g-desc { margin-top: 5px; font-size: 13px; color: rgb(var(--suave)); }
+.pdb-g-corpo { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; min-width: 0; container: corpo / inline-size; }
+@media (max-width: 639px) { .pdb-g-cab, .pdb-g-corpo, .pdb-g-pe { padding-left: 16px; padding-right: 16px; } }
+.pdb-g-pe {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 20px;
+  border-top: 1px solid rgb(var(--borda)); background: rgb(var(--painel-2)); border-radius: 0 0 0 16px;
+}
+.pdb-g-pe-texto { flex: 1 1 220px; min-width: 0; font-size: 12.5px; color: rgb(var(--suave)); }
+.pdb-g-pe-botoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pdb-secao { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pdb-secao-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pdb-secao-titulo { font: 800 17px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+
+/* ---------- a conferência: os pedidos ---------- */
+.pdb-conferir { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@container corpo (min-width: 760px) {
+  .pdb-conferir { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+}
+.pdb-kds { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pdb-pedidos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pdb-pedido { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgb(var(--borda)); background: rgb(var(--painel)); }
+.pdb-pedido--bate { border: 2px solid rgb(var(--ok)); background: rgb(var(--ok-leve)); }
+.pdb-pedido--escolhido { border: 2px solid rgb(var(--marca)); }
+.pdb-pedido--nao { border-style: dashed; border-color: rgb(var(--borda-forte)); background: transparent; }
+.pdb-pedido-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pdb-pedido-num { font: 800 17px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .03em; text-transform: uppercase; }
+.pdb-pedido-hora { font: 500 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.pdb-pedido-cab > .pdb-chip { margin-left: auto; }
+.pdb-itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pdb-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pdb-item-nome { font-weight: 600; }
+.pdb-pedido--nao .pdb-item-nome { font-weight: 500; color: rgb(var(--suave)); }
+.pdb-item-de { font-size: 12px; color: rgb(var(--suave)); }
+.pdb-porque { font-size: 12.5px; line-height: 1.4; color: rgb(var(--suave)); }
+.pdb-pedido--bate .pdb-porque { color: rgb(var(--tinta)); }
+.pdb-pedido-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+/* ---------- Treino automático ---------- */
+.pdb-auto { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+@media (max-width: 639px) { .pdb-auto { padding: 14px; } }
+.pdb-auto-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pdb-auto-icone { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgb(var(--facho-leve)); color: rgb(var(--facho-tinta)); }
+.pdb-auto-titulo { font: 900 24px/1.1 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+.pdb-auto-texto { max-width: 82ch; }
+.pdb-auto .pdb-ajuda { max-width: 90ch; }
+.pdb-noite { font-size: 15px; line-height: 1.5; }
+.pdb-noite b { font-weight: 700; }
+.pdb-regra { max-width: 90ch; padding: 10px 12px; border-left: 3px solid rgb(var(--facho)); border-radius: 0 10px 10px 0; background: rgb(var(--painel-2)); font-size: 13.5px; }
+.pdb-regra b { font-weight: 700; }
+.pdb-pilha { display: flex; height: 14px; overflow: hidden; border-radius: 999px; background: rgb(var(--realce)); }
+.pdb-pilha i { display: block; height: 100%; }
+.pdb-legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; }
+.pdb-legenda li { display: inline-flex; align-items: center; gap: 6px; }
+.pdb-legenda i { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+.pdb-cor-ok { background: rgb(var(--ok)); }
+.pdb-cor-facho { background: rgb(var(--facho)); }
+.pdb-cor-na { background: rgb(var(--graf-na)); box-shadow: inset 0 0 0 1px rgb(var(--borda-forte)); }
+.pdb-cor-sem { background: repeating-linear-gradient(135deg, rgb(var(--borda-forte)) 0 4px, rgb(var(--realce)) 4px 8px); }
+.pdb-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pdb-confirma { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel-2)); }
+.pdb-confirma ul { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+
+/* ---------- Notas e decisões ---------- */
+.pdb-notas { display: flex; flex-direction: column; gap: 16px; }
+.pdb-nota { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; container: nota / inline-size; }
+@media (max-width: 639px) { .pdb-nota { padding: 16px 14px; } }
+.pdb-nota h2 { font: 900 26px/1.05 'Big Shoulders Display', sans-serif; text-transform: uppercase; }
+.pdb-nota h3 { font: 800 18px/1.2 'Big Shoulders Display', sans-serif; letter-spacing: .03em; text-transform: uppercase; margin-top: 6px; }
+.pdb-nota p, .pdb-nota li { max-width: 84ch; }
+.pdb-nota ul, .pdb-nota ol { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.pdb-nota code { padding: 1px 5px; border-radius: 5px; background: rgb(var(--realce)); font: 500 12px/1.4 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
+.pdb-nota b, .pdb-nota strong { font-weight: 700; }
+.pdb-numeros { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
+@container nota (min-width: 620px) { .pdb-numeros { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container nota (min-width: 980px) { .pdb-numeros { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.pdb-numero { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda)); }
+.pdb-numero dt { font: 800 30px/1.1 'Big Shoulders Display', sans-serif; }
+.pdb-numero dd { margin: 0; font-size: 13px; }
+.pdb-fonte { display: block; margin-top: 4px; font-size: 12px; color: rgb(var(--suave)); }
+.pdb-decisoes { list-style: none; display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 10px !important; padding: 0 !important; }
+@container nota (min-width: 900px) { .pdb-decisoes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pdb-decisao { display: flex; flex-direction: column; gap: 8px; max-width: none !important; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda)); }
+.pdb-decisao-titulo { font-size: 14.5px; font-weight: 700; }
+.pdb-decisao-id { margin-right: 6px; font: 600 12px/1.3 'JetBrains Mono', monospace; color: rgb(var(--suave)); }
+.pdb-op { padding-left: 10px; border-left: 3px solid rgb(var(--borda-forte)); font-size: 13px; }
+.pdb-op--rec { border-left-color: rgb(var(--ok)); }
+.pdb-op-marca {
+  display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: rgb(var(--ok-leve)); color: rgb(var(--ok));
+  font: 600 11px/1.35 'JetBrains Mono', monospace; letter-spacing: .05em; text-transform: uppercase;
+}
+.pdb-op-marca--outra { background: rgb(var(--realce)); color: rgb(var(--suave)); }
+.pdb-fases { list-style: none; display: grid !important; grid-template-columns: minmax(0, 1fr); gap: 10px !important; padding: 0 !important; }
+@container nota (min-width: 760px) { .pdb-fases { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pdb-fase { display: flex; flex-direction: column; gap: 6px; max-width: none !important; padding: 12px 14px; border-radius: 14px; background: rgb(var(--painel-2)); }
+.pdb-fase b { font-weight: 700; }
+.pdb-origens { list-style: none; padding: 0 !important; gap: 0 !important; }
+.pdb-origem { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 16px; max-width: none !important; padding: 10px 0; border-top: 1px solid rgb(var(--borda)); }
+.pdb-origem--cab { display: none; font-size: 11.5px; letter-spacing: .02em; color: rgb(var(--suave)); border-top: 0; padding-bottom: 4px; }
+@container nota (min-width: 760px) {
+  .pdb-origem { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, .9fr); }
+  .pdb-origem--cab { display: grid; }
+}
+.pdb-origem b { font-weight: 600; }
+.pdb-origem span { font-size: 13px; color: rgb(var(--suave)); }
+.pdb-origem-rot { font-style: normal; font-weight: 600; }
+@container nota (min-width: 760px) { .pdb-origem-rot { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* ---------- novo: o bloco dentro do cartão do treino automático ---------- */
+.pdb-bancada { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel-2)); container: bancada / inline-size; }
+.pdb-bancada-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pdb-bancada-cab h4 { font: 800 17px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+.pdb-bancada-cab > .pdb-botao { margin-left: auto; }
+@container bancada (max-width: 420px) { .pdb-bancada-cab > .pdb-botao { margin-left: 0; } }
+.pdb-resumo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pdb-resumo li { max-width: 78ch; }
+.pdb-resumo b { font-weight: 700; }
+
+/* ---------- novo: a gaveta, um KDS por bloco ---------- */
+.pdb-kdss { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.pdb-kd { display: flex; flex-direction: column; border-radius: 14px; border: 1px solid rgb(var(--borda)); background: rgb(var(--painel)); min-width: 0; }
+.pdb-kd--marcado { border: 2px solid rgb(var(--marca)); }
+.pdb-kd-topo { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; cursor: pointer; min-width: 0; }
+.pdb-kd-topo input { flex: 0 0 auto; width: 22px; height: 22px; margin: 0; accent-color: rgb(var(--marca)); }
+.pdb-kd-nome { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.pdb-kd-nome b { font-weight: 600; font-size: 15px; }
+.pdb-kd-nome small { font-size: 12px; color: rgb(var(--suave)); }
+.pdb-kd-mais { display: flex; flex-direction: column; gap: 14px; padding: 12px; border-top: 1px dashed rgb(var(--borda-forte)); }
+.pdb-campo { display: flex; flex-direction: column; gap: 6px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.pdb-campo legend { padding: 0; margin-bottom: 6px; }
+.pdb-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.pdb-dia, .pdb-lado {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 0; padding: 4px 2px; border-radius: 10px;
+  border: 1px solid rgb(var(--borda-forte)); background: rgb(var(--painel)); color: rgb(var(--tinta)); font: 600 13px/1.2 'Hanken Grotesk', sans-serif; text-align: center;
+}
+.pdb-dia:hover, .pdb-lado:hover { border-color: rgb(var(--suave)); }
+.pdb-dia[aria-pressed='true'], .pdb-lado[aria-checked='true'] { background: rgb(var(--marca)); border-color: rgb(var(--marca)); color: rgb(var(--sobre-marca)); }
+.pdb-lados { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.pdb-lado { padding: 4px 8px; }
+@container corpo (max-width: 380px) { .pdb-lados { grid-template-columns: minmax(0, 1fr); } }
+.pdb-erro-campo { font-size: 12.5px; font-weight: 600; color: rgb(var(--critico)); }
+.pdb-parados { border-radius: 14px; border: 1px dashed rgb(var(--borda-forte)); }
+.pdb-parados > summary { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.pdb-parados > ul { padding: 0 10px 10px; }
+.pdb-comofica { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-left: 3px solid rgb(var(--facho)); border-radius: 0 10px 10px 0; background: rgb(var(--painel-2)); }
+.pdb-comofica h3 { font: 800 15px/1.25 'Big Shoulders Display', sans-serif; letter-spacing: .05em; text-transform: uppercase; }
+
+/* ---------- novo: a conferência, com os pedidos do mais perto para o mais longe ---------- */
+.pdb-gaveta--larga .pdb-conferir { align-items: start; }
+.pdb-viu { display: flex; flex-direction: column; gap: 10px; }
+.pdb-igual { padding: 22px 16px; border-radius: 14px; border: 1.5px dashed rgb(var(--borda-forte)); background: rgb(var(--painel-2)); color: rgb(var(--suave)); text-align: center; font-size: 13px; }
+.pdb-quando { font: 600 12.5px/1.3 'JetBrains Mono', monospace; color: rgb(var(--tinta)); }
+.pdb-pedido--nao .pdb-quando { color: rgb(var(--suave)); }
+.pdb-dois { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@container nota (min-width: 760px) { .pdb-dois { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<div class="pdb-pagina">
+  <section class="pdb-moldura" aria-labelledby="pdb-h1">
+    <div class="pdb-moldura-topo">
+      <span class="pdb-selo">Protótipo · versão 1</span>
+      <span class="pdb-selo">23/12/2026 · a aprovar</span>
+    </div>
+    <h1 id="pdb-h1" class="pdb-h1">Pedidos desta bancada</h1>
+    <p class="pdb-moldura-texto">O Farol passa a saber quais pedidos são montados na bancada que a câmera vê: de quais KDS, em que dias e, com a tela do KDS dividida, se são os pares ou os ímpares. Com isso e com a hora do "Pronto" da montagem, ele compara cada lanche só com os pedidos certos. Os nomes, as horas e os números das telas são de exemplo; não há imagem nem dado da loja aqui.</p>
+    <div class="pdb-controles" id="pdb-controles"></div>
+    <p class="pdb-explica" id="pdb-explica" aria-live="polite"></p>
+  </section>
+  <main id="pdb-cena" class="pdb-console" tabindex="-1"></main>
+</div>
+
+<template id="pdb-notas">
+  <div class="pdb-notas">
+    <section class="pdb-cartao pdb-nota" aria-labelledby="pdb-n-achei">
+      <h2 id="pdb-n-achei">O que achei</h2>
+      <ul>
+        <li>A câmera vê uma bancada só. A fila do Regem traz os pedidos de todas: o Farol compara o lanche com pedidos que nunca passaram ali.</li>
+        <li>Quando mais gente monta, a cozinha digita 5555 e a tela do KDS se divide: os pares de um lado, os ímpares do outro, cada metade para uma bancada. Quem liga e desliga é a cozinha, na hora que precisa. O Farol não tem como adivinhar: precisa que o Regem diga, pedido a pedido.</li>
+        <li>A bancada também muda com o dia: em dias de menos movimento ela monta o balcão e o delivery; nos outros, só o balcão.</li>
+        <li>A hora que o Farol recebe hoje é a do último KDS do caminho (o despacho), minutos depois de o lanche ficar pronto. A do KDS da montagem, que é a que interessa, o Regem já guarda e não mandava.</li>
+        <li>O Regem passa a mandar as duas coisas na mesma fila de sempre: por qual KDS cada pedido passou, a hora do "Pronto" em cada um e o lado da tela dividida.</li>
+      </ul>
+    </section>
+
+    <section class="pdb-cartao pdb-nota" aria-labelledby="pdb-n-numeros">
+      <h2 id="pdb-n-numeros">O que as duas primeiras noites com KDS mostram</h2>
+      <p class="pdb-ajuda">Medido com as noites de 21 e 22/12, ainda sem o lado da tela. "Por acaso" é a mesma conta com os pedidos embaralhados: o que ainda bate ali é coincidência.</p>
+      <dl class="pdb-numeros">
+        <div class="pdb-numero"><dt class="pdb-mono">24 × 2</dt><dd>lanches que ele confirmaria sozinho pela hora da montagem, nas duas noites, contra 2 por acaso (9%). Pela regra de hoje: 18, contra 2,5 (14%).</dd></div>
+        <div class="pdb-numero"><dt class="pdb-mono">60 × 13</dt><dd>vezes em que o pedido que bate com a leitura é o mais perto do fim do lanche, contra 13 por acaso. Do terceiro mais perto em diante, nada acima do acaso.</dd></div>
+        <div class="pdb-numero"><dt class="pdb-mono">5×</dt><dd>mais do que por acaso: é quanto a leitura bate com o pedido que ficou pronto na montagem de 30 s antes a 15 s depois do fim do lanche. Pela hora do despacho, o sinal se espalha por um minuto e meio.</dd></div>
+      </dl>
+      <p class="pdb-ajuda">O que ainda segura o número é a leitura: ela só bate com o pedido certo em 1 de cada 6 lanches. É a sua conferência que melhora isso, e por isso a lista da gaveta também muda.</p>
+    </section>
+
+    <section class="pdb-cartao pdb-nota" aria-labelledby="pdb-n-decisoes">
+      <h2 id="pdb-n-decisoes">Decisões, com a recomendada primeiro</h2>
+      <ul class="pdb-decisoes">
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-1</span>Onde fica</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Dentro do cartão "Treino automático", em Treinamento › Lanches: é ali que a escolha faz efeito. "Mudar" abre a gaveta. O bloco aparece também com o treino desligado, porque a lista de quem confere usa a mesma escolha.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Na página do canal, em Canais. Fica longe do lugar onde se vê o resultado.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-2</span>Como dizer quais pedidos</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Pelo KDS em que a bancada toca em "Pronto", com os dias de cada um. É o mesmo nome que a cozinha vê na tela, e o Farol recebe a hora certa.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Por canal (balcão ou delivery). Mais curto, mas não diz a bancada quando há mais de um KDS no mesmo canal.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-3</span>A tela dividida</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Vale o que o Regem gravou em cada pedido: com a tela dividida no "Pronto", contam só os do lado escolhido; com a tela inteira, todos. Ninguém avisa o Farol: o 5555 já basta.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Contar sempre só os ímpares. Com a tela inteira, metade dos lanches desta bancada ficaria de fora.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-4</span>A hora que vale</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>O "Pronto" do KDS escolhido, de 30 segundos antes a 30 segundos depois de o lanche fechar, com a chance de coincidência de até 20% (24 confirmados, 2 por acaso).</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>A mesma hora, com a chance de até 30%: 36 confirmados e 5 por acaso (14%, como hoje).</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-5</span>A noite que passa da meia-noite</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Conta no dia em que começou, até as 6 h: a madrugada de sexta ainda é a noite de quinta.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Virar à meia-noite. A escolha mudaria no meio do movimento.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-6</span>Quem muda</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>A diretoria, como já é para ligar e desligar o treino automático. Os outros veem o que está escolhido.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Também o gerente da loja.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-7</span>Sem escolher nada</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Nada muda: o Farol segue comparando com todos os pedidos da loja, pela regra de hoje, e o cartão avisa que falta escolher.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Parar de confirmar até alguém escolher.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-8</span>A lista de quem confere</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Primeiro os pedidos que ficaram prontos nesta bancada mais perto do fim do lanche, com o tempo escrito ("pronto 8 s depois"). Nada vem marcado só pela hora: o destaque continua sendo o que bate com o que o Farol viu.</p>
+          <p class="pdb-op"><span class="pdb-op-marca pdb-op-marca--outra">outra</span>Marcar sozinho o mais perto. Mais rápido, mas quem confere no automático ensinaria errado.</p>
+        </li>
+        <li class="pdb-decisao">
+          <p class="pdb-decisao-titulo"><span class="pdb-decisao-id">PB-9</span>O que já foi confirmado</p>
+          <p class="pdb-op pdb-op--rec"><span class="pdb-op-marca">recomendada</span>Fica como está. A escolha vale para os lanches que chegarem depois dela: as noites de antes não têm a hora da montagem guardada.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="pdb-cartao pdb-nota" aria-labelledby="pdb-n-fases">
+      <h2 id="pdb-n-fases">O que falta para ir ao ar</h2>
+      <ul class="pdb-fases">
+        <li class="pdb-fase"><b>No Regem</b><span>A fila passa a dizer os KDS, por onde cada pedido passou, a hora de cada "Pronto" e o lado da tela. A hora chega ao Farol assim que a nuvem do Regem atualizar; o lado, só com a versão 1.30.23 no servidor da loja.</span></li>
+        <li class="pdb-fase"><b>No Farol, a nuvem</b><span>Guardar isso junto de cada pedido (1 migration), a escolha da bancada e a regra nova, provada com as noites de verdade e com os pedidos embaralhados ao lado.</span></li>
+        <li class="pdb-fase"><b>No Farol, o console</b><span>O bloco no cartão, a gaveta e a lista da conferência pela proximidade. Sai junto da parte da nuvem, de uma vez.</span></li>
+        <li class="pdb-fase"><b>Na loja</b><span>Nada: nem pacote novo no computador do Farol, nem mudança para a cozinha.</span></li>
+      </ul>
+    </section>
+
+    <section class="pdb-cartao pdb-nota" aria-labelledby="pdb-n-limites">
+      <h2 id="pdb-n-limites">O que fica de fora</h2>
+      <ul>
+        <li>O KDS que termina o pedido nele mesmo (sem mandar para outro) não diz o lado da tela. Se a tela do delivery também for dividida, contam todos os pedidos dela.</li>
+        <li>O pedido com mais de um lanche só fica pronto no último. Os lanches de antes dele continuam vindo para você, com o pedido na lista.</li>
+        <li>A leitura que vê poucos ingredientes não melhora com isto: ela melhora com a sua conferência.</li>
+      </ul>
+    </section>
+  </div>
+</template>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const lista = (itens) => (itens.length <= 1 ? itens[0] || '' : itens.slice(0, -1).join(', ') + ' e ' + itens[itens.length - 1]);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const ICONE = {
+    fechar: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    certo: '<path d="M20 6 9 17l-5-5"/>',
+    lapis: '<path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+    alerta: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    repetir: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    raio: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    capelo: '<path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+  };
+  const ic = (n, extra) => '<svg class="pdb-ic' + (extra ? ' ' + extra : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONE[n] + '</svg>';
+  const botao = (tipo, dentro, resto) => '<button type="button" class="pdb-botao pdb-botao--' + tipo + '" ' + (resto || '') + '>' + dentro + '</button>';
+  const chip = (tom, texto) => '<span class="pdb-chip pdb-chip--' + tom + '">' + texto + '</span>';
+  const alerta = (tom, icone, html, papel) => '<div class="pdb-alerta pdb-alerta--' + tom + '"' + (papel ? ' role="' + papel + '"' : '') + '>' + ic(icone) + '<div class="pdb-alerta-texto">' + html + '</div></div>';
+
+  // ───────────────────────── dados de exemplo ─────────────────────────
+  const DIAS = [['seg', 'segunda'], ['ter', 'terça'], ['qua', 'quarta'], ['qui', 'quinta'], ['sex', 'sexta'], ['sáb', 'sábado'], ['dom', 'domingo']];
+  const TODOS = [0, 1, 2, 3, 4, 5, 6];
+  const KDS = [
+    { id: 'mb', nome: 'Montagem balcão', noite: 214 },
+    { id: 'md', nome: 'Montagem delivery', noite: 96 },
+    { id: 'fb', nome: 'Fritadeira balcão', noite: 171 },
+    { id: 'de', nome: 'Despacho', noite: 209 },
+    { id: 'tv', nome: 'TV da cozinha', noite: 0 },
+    { id: 'ch', nome: 'Chapa antiga', noite: 0 },
+  ];
+  const nomeDe = (id) => KDS.find((k) => k.id === id).nome;
+  const NADA = {};
+  const EXEMPLO = { mb: { dias: TODOS.slice(), lado: 'impar' }, md: { dias: [0, 1, 2, 3], lado: 'todos' } };
+  const LADOS = [['todos', 'Todos os pedidos'], ['par', 'Só os pares'], ['impar', 'Só os ímpares']];
+
+  // "Segunda a quinta: Montagem balcão e Montagem delivery" · "Sexta a domingo: só Montagem balcão"
+  function frases(cfg) {
+    const ids = KDS.map((k) => k.id).filter((id) => cfg[id] && cfg[id].dias.length);
+    if (!ids.length) return [];
+    const doDia = TODOS.map((d) => ids.filter((id) => cfg[id].dias.includes(d)).join());
+    const grupos = [];
+    doDia.forEach((c, d) => {
+      const g = grupos[grupos.length - 1];
+      if (g && g.c === c) g.ate = d; else grupos.push({ c, de: d, ate: d });
+    });
+    const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+    const quando = (g) => (g.de === 0 && g.ate === 6 ? 'Todos os dias' : maiuscula(g.de === g.ate ? DIAS[g.de][1] : g.ate === g.de + 1 ? DIAS[g.de][1] + ' e ' + DIAS[g.ate][1] : DIAS[g.de][1] + ' a ' + DIAS[g.ate][1]));
+    const saida = grupos.map((g) => {
+      const nomes = g.c ? g.c.split(',').map(nomeDe) : [];
+      return '<b>' + quando(g) + ':</b> ' + (nomes.length ? (nomes.length === 1 && ids.length > 1 ? 'só ' : '') + esc(lista(nomes)) : 'nenhum pedido');
+    });
+    const porLado = { impar: ids.filter((id) => cfg[id].lado === 'impar'), par: ids.filter((id) => cfg[id].lado === 'par') };
+    if (porLado.impar.length) saida.push('<b>Com a tela dividida:</b> só os ímpares' + (ids.length > 1 ? ' (' + esc(lista(porLado.impar.map(nomeDe))) + ')' : ''));
+    if (porLado.par.length) saida.push('<b>Com a tela dividida:</b> só os pares' + (ids.length > 1 ? ' (' + esc(lista(porLado.par.map(nomeDe))) + ')' : ''));
+    return saida;
+  }
+  const htmlResumo = (cfg) => '<ul class="pdb-resumo">' + frases(cfg).map((f) => '<li>' + f + '</li>').join('') + '</ul>';
+
+  // ───────────────────────── as partes ─────────────────────────
+  const PARTES = [
+    { id: 'cartao', nome: 'No treino automático', situacoes: [['pronta', 'Escolhidos'], ['sem', 'Ainda não escolhidos'], ['semlado', 'O lado ainda não chega'], ['semkds', 'O Regem não mandou os KDS'], ['carregando', 'Carregando'], ['erro', 'Não leu']] },
+    { id: 'gaveta', nome: 'A gaveta', situacoes: [['nova', 'Primeira vez'], ['mudar', 'Mudar'], ['desligado', 'Um KDS foi desligado'], ['falhou', 'Não deu para salvar'], ['leitura', 'Quem não é da diretoria']] },
+    { id: 'conferir', nome: 'Conferir um lanche', situacoes: [['perto', 'Um pedido bem perto'], ['dois', 'Dois perto'], ['nenhum', 'Nenhum perto'], ['hoje', 'Como é hoje']] },
+    { id: 'notas', nome: 'Notas e decisões', situacoes: [] },
+  ];
+  const EXPLICA = {
+    cartao: {
+      pronta: 'O cartão "Treino automático" ganha um bloco com o que a bancada monta em cada dia. A regra passa a falar "desta bancada" e a usar a hora do "Pronto" da montagem.',
+      sem: 'Antes de alguém escolher, nada muda no treino: o cartão só avisa que falta dizer quais pedidos são desta bancada.',
+      semlado: 'A escolha dos ímpares já está guardada, mas o Regem da loja ainda não manda o lado. O aviso some sozinho no primeiro pedido que chegar com ele.',
+      semkds: 'O Regem manda a lista de KDS junto da fila da cozinha. Antes da primeira leitura, não há o que escolher.',
+      carregando: 'Só o bloco espera; o resto do cartão já está na tela.',
+      erro: 'A leitura que falha diz que falhou, e o resto do cartão segue funcionando.',
+    },
+    gaveta: {
+      nova: 'Nada marcado. Marque um KDS para escolher os dias e o lado. Os KDS sem pedido ficam no fim, recolhidos.',
+      mudar: 'O exemplo do pedido: o balcão todos os dias, só os ímpares com a tela dividida; o delivery de segunda a quinta. Mude à vontade: "Como fica" acompanha.',
+      desligado: 'Um KDS escolhido foi desligado no Regem. Ele continua na escolha, com o aviso, até alguém desmarcar.',
+      falhou: 'O que a pessoa mudou continua na tela, e "Tentar de novo" manda a mesma escolha.',
+      leitura: 'Quem não é da diretoria vê a escolha, sem os botões.',
+    },
+    conferir: {
+      perto: 'A lista começa pelo pedido que ficou pronto nesta bancada mais perto do fim do lanche, com o tempo escrito. A tela do KDS estava dividida: os pares são da bancada ao lado e ficam no fim.',
+      dois: 'Dois pedidos da mesma família, prontos quase juntos: o Farol não escolhe, e a hora ajuda quem confere.',
+      nenhum: 'Sem nenhum pedido pronto por volta do fim do lanche, a lista volta a ser a dos pedidos abertos, como hoje.',
+      hoje: 'Para comparar: hoje a lista vem pela hora em que o pedido entrou, com os de todas as bancadas.',
+    },
+    notas: {},
+  };
+  const estado = { parte: 'cartao', sit: { cartao: 'pronta', gaveta: 'mudar', conferir: 'perto', notas: null }, tema: 'aparelho', guardada: clone(EXEMPLO), rascunho: clone(EXEMPLO), escolhido: null, outros: false, fala: '', parados: false };
+
+  function htmlControles() {
+    const parte = PARTES.find((p) => p.id === estado.parte);
+    const grupo = (id, nome, botoes) => '<div class="pdb-grupo" role="group" aria-labelledby="pdb-r-' + id + '"><span class="pdb-grupo-nome" id="pdb-r-' + id + '">' + nome + '</span>' + botoes + '</div>';
+    let h = grupo('parte', 'Parte', PARTES.map((p) => '<button type="button" class="pdb-estado" id="pdb-parte-' + p.id + '" data-acao="parte" data-parte="' + p.id + '" aria-pressed="' + (p.id === estado.parte) + '">' + p.nome + '</button>').join(''));
+    if (parte.situacoes.length) h += grupo('sit', 'Situação', parte.situacoes.map((s) => '<button type="button" class="pdb-estado" id="pdb-sit-' + s[0] + '" data-acao="situacao" data-sit="' + s[0] + '" aria-pressed="' + (s[0] === estado.sit[estado.parte]) + '">' + s[1] + '</button>').join(''));
+    return h + grupo('tema', 'Tema', [['aparelho', 'Do aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']].map((t) => '<button type="button" class="pdb-estado" id="pdb-tema-' + t[0] + '" data-acao="tema" data-tema="' + t[0] + '" aria-pressed="' + (t[0] === estado.tema) + '">' + t[1] + '</button>').join(''));
+  }
+
+  // ───── 1. o cartão ─────
+  function htmlBloco(sit) {
+    const cab = (acao) => '<div class="pdb-bancada-cab"><h4 id="pdb-t-bancada">Pedidos desta bancada</h4><span class="pdb-novo">novo</span>' + (acao || '') + '</div>';
+    const abre = '<div class="pdb-bancada" role="group" aria-labelledby="pdb-t-bancada">';
+    const mudar = botao('secundario pdb-botao--mini', ic('lapis', 'pdb-ic--p') + 'Mudar', 'id="pdb-mudar" data-acao="abrir-gaveta" aria-haspopup="dialog"');
+    if (sit === 'carregando') return '<div class="pdb-bancada" aria-busy="true" role="group" aria-label="Pedidos desta bancada"><span class="pdb-osso" style="height:20px;width:min(220px,60%)"></span><span class="pdb-osso" style="height:16px;width:90%"></span><span class="pdb-osso" style="height:16px;width:70%"></span></div>';
+    if (sit === 'erro') return abre + cab() + alerta('critico', 'alerta', '<b>Não consegui ler a escolha desta bancada.</b> O servidor não respondeu.', 'alert') + '<div class="pdb-botoes">' + botao('secundario pdb-botao--mini', ic('repetir', 'pdb-ic--p') + 'Tentar de novo', 'data-acao="tentar-cartao"') + '</div></div>';
+    if (sit === 'semkds') return abre + cab() + '<p id="pdb-semkds">O Regem ainda não mandou a lista de KDS desta loja. Ela vem junto da fila da cozinha, na próxima leitura com a loja aberta.</p><div class="pdb-botoes">' + botao('primario', 'Escolher os pedidos', 'disabled aria-describedby="pdb-semkds"') + '</div></div>';
+    if (sit === 'sem') return abre + cab() + alerta('atencao', 'alerta', '<b>O Farol ainda não sabe quais pedidos são montados aqui.</b> Ele compara cada lanche com todos os pedidos da loja, também os das outras bancadas.') + '<div class="pdb-botoes">' + botao('primario', 'Escolher os pedidos', 'id="pdb-mudar" data-acao="abrir-gaveta" aria-haspopup="dialog"') + '</div></div>';
+    let h = abre + cab(mudar) + htmlResumo(estado.guardada);
+    if (sit === 'semlado') h += alerta('neutro', 'info', 'Ainda não chegou nenhum pedido com o lado da tela dividida: falta atualizar o Regem da loja. Até lá, contam todos os pedidos do Montagem balcão.');
+    return h + '<p class="pdb-ajuda">Escolhido por Marina em 23/12 às 21:10.</p></div>';
+  }
+  function htmlCartao() {
+    const sit = estado.sit.cartao;
+    const comEscolha = sit === 'pronta' || sit === 'semlado';
+    const regra = comEscolha
+      ? '<b>A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só dos pedidos desta bancada que ficam prontos no KDS de 30 segundos antes a 30 segundos depois de o lanche fechar, ele viu ao menos 40% da ficha desse lanche, não teve dúvida e a chance de ser coincidência é de até 20%; o resto vem para você.'
+      : '<b>A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só dos pedidos que ficam prontos no KDS até 90 segundos depois de o lanche fechar, ele viu ao menos 40% da ficha desse lanche, não teve dúvida e a chance de ser coincidência é de até 20%; o resto vem para você.';
+    return '<section class="pdb-cartao pdb-auto" aria-labelledby="pdb-t-auto"><header class="pdb-auto-cab"><span class="pdb-auto-icone" aria-hidden="true">' + ic('raio') + '</span><h3 class="pdb-auto-titulo" id="pdb-t-auto">Treino automático</h3>' + chip('ok', 'ligado') + chip('exemplo', 'dados de exemplo') + '</header>' +
+      '<p class="pdb-noite"><b>Noite de 28/12:</b> 160 lanches lidos · 24 confirmados sozinhos · 106 para você · 30 sem ingrediente visto</p>' +
+      '<span class="pdb-pilha" role="img" aria-label="Noite de 28/12, dados de exemplo: de 160 lanches lidos, 24 confirmados sozinhos, 106 para você e 30 sem ingrediente visto"><i class="pdb-cor-ok" style="width:15%"></i><i class="pdb-cor-facho" style="width:66.25%"></i><i class="pdb-cor-na" style="width:18.75%"></i></span>' +
+      '<ul class="pdb-legenda"><li><i class="pdb-cor-ok" aria-hidden="true"></i>confirmados sozinhos: 24</li><li><i class="pdb-cor-facho" aria-hidden="true"></i>para você: 106</li><li><i class="pdb-cor-na" aria-hidden="true"></i>sem ingrediente visto (só o pão): 30</li></ul>' +
+      htmlBloco(sit) + '<p class="pdb-regra">' + regra + '</p>' +
+      '<div class="pdb-botoes">' + botao('secundario', 'Ver os confirmados sozinhos', 'data-acao="fora" data-texto="No console, abre Conferidos com o filtro dos confirmados sozinhos. Não faz parte deste protótipo."') + botao('fantasma', 'Desligar', 'data-acao="fora" data-texto="Desligar o treino automático segue como está hoje. Não faz parte deste protótipo."') + '</div></section>';
+  }
+  const htmlPagina = (dentro) => '<p class="pdb-trilha">Loja exemplo › Treinamento</p><header class="pdb-cab"><span class="pdb-cab-sobre">' + ic('capelo', 'pdb-ic--p') + 'Treinamento</span><h2 class="pdb-cab-titulo">Lanches</h2></header>' + dentro;
+
+  // ───── 2. a gaveta ─────
+  function htmlKds(k, op) {
+    const c = estado.rascunho[k.id];
+    const marcado = !!c;
+    const desligado = op.desligado === k.id;
+    const conta = desligado ? 'desligado no Regem' : k.noite ? k.noite + ' pedidos na última noite' : 'nenhum pedido nos últimos 7 dias';
+    let h = '<li class="pdb-kd' + (marcado ? ' pdb-kd--marcado' : '') + '">';
+    if (op.leitura) {
+      h += '<div class="pdb-kd-topo" style="cursor:default"><span class="pdb-kd-nome"><b>' + esc(k.nome) + '</b><small>' + conta + '</small></span>' + chip(marcado ? 'ok' : 'neutro', marcado ? 'desta bancada' : 'de outra') + '</div>';
+      return h + '</li>';
+    }
+    h += '<label class="pdb-kd-topo"><input type="checkbox" id="pdb-k-' + k.id + '" data-kds="' + k.id + '"' + (marcado ? ' checked' : '') + '><span class="pdb-kd-nome"><b>' + esc(k.nome) + '</b><small>' + conta + '</small></span></label>';
+    if (marcado) {
+      const semDia = !c.dias.length;
+      h += '<div class="pdb-kd-mais">';
+      if (desligado) h += alerta('atencao', 'alerta', '<b>Este KDS foi desligado no Regem.</b> Enquanto estiver assim, nenhum pedido dele entra na conta. Se ele não volta, desmarque.');
+      h += '<fieldset class="pdb-campo"><legend class="pdb-nome-campo">Em que dias esta bancada monta os pedidos dele</legend><div class="pdb-dias">' +
+        DIAS.map((d, i) => '<button type="button" class="pdb-dia" id="pdb-d-' + k.id + '-' + i + '" data-acao="dia" data-kds="' + k.id + '" data-dia="' + i + '" aria-pressed="' + c.dias.includes(i) + '" aria-label="' + d[1] + '">' + d[0] + '</button>').join('') + '</div>' +
+        (semDia ? '<p class="pdb-erro-campo" id="pdb-e-' + k.id + '" role="alert">Escolha ao menos um dia, ou desmarque o ' + esc(k.nome) + '.</p>' : '') +
+        (c.dias.length === 7 ? '' : '<div>' + botao('fantasma pdb-botao--mini', 'Todos os dias', 'id="pdb-todos-' + k.id + '" data-acao="todos-os-dias" data-kds="' + k.id + '"') + '</div>') + '</fieldset>' +
+        '<div class="pdb-campo"><span class="pdb-nome-campo" id="pdb-l-' + k.id + '">Quando a cozinha divide a tela dele em pares e ímpares</span><div class="pdb-lados" role="radiogroup" aria-labelledby="pdb-l-' + k.id + '">' +
+        LADOS.map((l) => '<button type="button" role="radio" class="pdb-lado" id="pdb-o-' + k.id + '-' + l[0] + '" data-acao="lado" data-kds="' + k.id + '" data-lado="' + l[0] + '" aria-checked="' + (c.lado === l[0]) + '" tabindex="' + (c.lado === l[0] ? 0 : -1) + '">' + l[1] + '</button>').join('') + '</div></div></div>';
+    }
+    return h + '</li>';
+  }
+  function htmlGaveta() {
+    const sit = estado.sit.gaveta;
+    const op = { leitura: sit === 'leitura', desligado: sit === 'desligado' ? 'md' : null };
+    const emUso = KDS.filter((k) => k.noite || estado.rascunho[k.id]);
+    const parados = KDS.filter((k) => !k.noite && !estado.rascunho[k.id]);
+    const marcados = Object.keys(estado.rascunho);
+    const semDia = marcados.some((id) => !estado.rascunho[id].dias.length);
+    const mudou = JSON.stringify(estado.rascunho) !== JSON.stringify(estado.guardada);
+    const fs = frases(estado.rascunho);
+    const comoFica = '<div class="pdb-comofica" role="status" id="pdb-comofica"><h3>Como fica</h3>' +
+      (semDia ? '<p>Falta escolher os dias de um dos KDS.</p>' : fs.length ? htmlResumo(estado.rascunho) : '<p>Nenhum KDS marcado: o Farol compara cada lanche com todos os pedidos da loja, como hoje.</p>') + '</div>';
+    let pe;
+    if (op.leitura) pe = '<p class="pdb-g-pe-texto">Só a diretoria muda.</p><div class="pdb-g-pe-botoes">' + botao('primario', 'Fechar', 'data-acao="fechar-gaveta"') + '</div>';
+    else pe = '<p class="pdb-g-pe-texto" id="pdb-pe">' + (mudou ? 'Vale para os lanches que chegarem depois de salvar. O que já foi confirmado não muda.' : 'Nada mudou ainda.') + '</p><div class="pdb-g-pe-botoes">' + botao('fantasma', 'Cancelar', 'data-acao="fechar-gaveta"') + botao('primario', sit === 'falhou' ? 'Tentar de novo' : 'Salvar', 'id="pdb-salvar" data-acao="salvar" aria-describedby="pdb-pe"' + (!mudou || semDia ? ' disabled' : '')) + '</div>';
+    return '<div class="pdb-gaveta pdb-gaveta--estreita" role="dialog" aria-labelledby="pdb-g-titulo" aria-describedby="pdb-g-desc" data-gaveta="bancada"><span class="pdb-alca" aria-hidden="true"></span>' +
+      '<header class="pdb-g-cab"><div class="pdb-g-cab-texto"><h2 id="pdb-g-titulo" class="pdb-g-titulo" tabindex="-1">Pedidos desta bancada</h2><p id="pdb-g-desc" class="pdb-g-desc">canal 4 · bancada de montagem</p></div>' + botao('fantasma pdb-botao--icone', ic('fechar'), 'data-acao="fechar-gaveta" aria-label="Fechar a gaveta"') + '</header>' +
+      '<div class="pdb-g-corpo">' +
+      (sit === 'falhou' ? alerta('critico', 'alerta', '<b>Não deu para salvar.</b> O servidor não respondeu. O que você mudou continua aqui.', 'alert') : '') +
+      '<p>' + (op.leitura ? 'O Farol só compara os lanches da câmera com os pedidos dos KDS desta bancada.' : 'Marque os KDS em que <b>esta bancada</b> toca em "Pronto". O Farol só compara os lanches da câmera com os pedidos deles.') + '</p>' +
+      '<ul class="pdb-kdss">' + emUso.map((k) => htmlKds(k, op)).join('') + '</ul>' +
+      (parados.length ? '<details class="pdb-parados" id="pdb-parados"' + (estado.parados ? ' open' : '') + '><summary>Sem pedido nos últimos 7 dias (' + parados.length + ')</summary><ul class="pdb-kdss">' + parados.map((k) => htmlKds(k, op)).join('') + '</ul></details>' : '') +
+      comoFica + '<p class="pdb-ajuda">A noite que passa da meia-noite conta no dia em que começou, até as 6 h: a madrugada de sexta ainda é a noite de quinta.</p></div>' +
+      '<footer class="pdb-g-pe">' + pe + '</footer></div>';
+  }
+
+  // ───── 3. a conferência ─────
+  const PEDIDOS = {
+    perto: [
+      { n: 131, quando: 'pronto 8 s depois', perto: true, itens: [['Numero 08', [['atencao', '+ ovo']]]], bate: 'bate: Numero 08 — carne, queijo cheddar, bacon e molho da casa; nenhum outro pedido perto bate' },
+      { n: 129, quando: 'pronto 52 s antes', itens: [['Numero 13', []], ['Batata média', []]], nao: 'não bate: Numero 13 não leva bacon e leva alface e tomate, que não apareceram' },
+      { n: 133, quando: 'pronto 1 min 10 s depois', itens: [['Numero 09', [['critico', 'sem molho da casa']]]], nao: 'não bate: Numero 09 leva frango empanado, que não apareceu' },
+    ],
+    dois: [
+      { n: 97, quando: 'pronto 6 s depois', perto: true, escolher: true, itens: [['Numero 01', []]], bate: 'bate: Numero 01 — carne, queijo cheddar e molho da casa' },
+      { n: 95, quando: 'pronto 14 s antes', escolher: true, itens: [['Numero 10', []], ['Refrigerante lata', []]], bate: 'bate: Numero 10 — carne, queijo cheddar e molho da casa' },
+      { n: 99, quando: 'pronto 1 min 32 s depois', itens: [['Numero 13', []]], nao: 'não bate: Numero 13 leva alface e tomate, que não apareceram' },
+    ],
+    nenhum: [
+      { n: 141, quando: 'entrou 21:09', itens: [['Numero 08', []], ['Numero 05', []], ['Numero 13', []]], bate: 'bate: Numero 08 — carne e bacon; nenhum outro pedido aberto bate' },
+      { n: 143, quando: 'entrou 21:15', itens: [['Numero 09', []]], nao: 'não bate: Numero 09 leva frango empanado, que não apareceu' },
+    ],
+    hoje: [
+      { n: 128, quando: 'entrou 21:06', itens: [['Numero 09', []]], nao: 'não bate: Numero 09 leva frango empanado, que não apareceu' },
+      { n: 129, quando: 'entrou 21:08', itens: [['Numero 13', []], ['Batata média', []]], nao: 'não bate: Numero 13 não leva bacon e leva alface e tomate, que não apareceram' },
+      { n: 130, quando: 'entrou 21:10', itens: [['Numero 05', []]], nao: 'não bate: Numero 05 leva anel de cebola, que não apareceu' },
+      { n: 131, quando: 'entrou 21:12', itens: [['Numero 08', [['atencao', '+ ovo']]]], bate: 'bate: Numero 08 — carne, queijo cheddar, bacon e molho da casa; só este pedido tem bacon' },
+      { n: 132, quando: 'entrou 21:13', itens: [['Numero 01', []]], nao: 'não bate: Numero 01 não leva bacon' },
+      { n: 133, quando: 'entrou 21:16', itens: [['Numero 09', [['critico', 'sem molho da casa']]]], nao: 'não bate: Numero 09 leva frango empanado, que não apareceu' },
+    ],
+  };
+  const OUTROS = [
+    { n: 128, quando: 'entrou 21:06', aoLado: true, itens: [['Numero 09', []]], nao: 'não bate: Numero 09 leva frango empanado, que não apareceu' },
+    { n: 130, quando: 'entrou 21:10', aoLado: true, itens: [['Numero 05', []]], nao: 'não bate: Numero 05 leva anel de cebola, que não apareceu' },
+    { n: 132, quando: 'entrou 21:13', aoLado: true, itens: [['Numero 01', []]], nao: 'não bate: Numero 01 não leva bacon' },
+  ];
+  function htmlPedido(p) {
+    const escolhido = estado.escolhido === p.n;
+    const classe = escolhido ? 'pdb-pedido--escolhido' : p.bate ? 'pdb-pedido--bate' : 'pdb-pedido--nao';
+    return '<li class="pdb-pedido ' + classe + '"><div class="pdb-pedido-cab"><span class="pdb-pedido-num">Pedido ' + p.n + '</span><span class="pdb-quando">' + p.quando + '</span>' + chip(p.bate ? 'ok' : 'neutro', p.bate ? 'bate' : 'não bate') + '</div>' +
+      (p.perto ? '<div class="pdb-chips">' + chip('atencao', 'o mais perto do fim do lanche') + '</div>' : '') +
+      (p.aoLado ? '<div class="pdb-chips">' + chip('vazado', 'par: da bancada ao lado') + '</div>' : '') +
+      '<ul class="pdb-itens">' + p.itens.map((i) => '<li class="pdb-item"><span class="pdb-item-nome">' + esc(i[0]) + '</span>' + i[1].map((c) => chip(c[0], esc(c[1]))).join('') + '</li>').join('') + '</ul>' +
+      '<p class="pdb-porque">' + esc(p.bate || p.nao) + '</p>' +
+      (p.escolher ? '<div class="pdb-pedido-acoes">' + botao('secundario pdb-botao--mini', escolhido ? ic('certo', 'pdb-ic--p') + 'Escolhido' : 'É este', 'id="pdb-este-' + p.n + '" data-acao="e-este" data-n="' + p.n + '" aria-pressed="' + escolhido + '" aria-label="É o pedido ' + p.n + '"') + '</div>' : '') + '</li>';
+  }
+  const LANCHE = {
+    perto: { hora: '21:24', fechou: '21:24:36', viu: ['carne', 'queijo cheddar', 'bacon', 'molho da casa'] },
+    dois: { hora: '21:41', fechou: '21:41:05', viu: ['carne', 'queijo cheddar', 'molho da casa'] },
+    nenhum: { hora: '21:18', fechou: '21:18:52', viu: ['carne', 'bacon'] },
+    hoje: { hora: '21:24', fechou: '21:24:36', viu: ['carne', 'queijo cheddar', 'bacon', 'molho da casa'] },
+  };
+  function htmlConferir() {
+    const sit = estado.sit.conferir;
+    const l = LANCHE[sit];
+    let titulo = 'Pedidos prontos nesta bancada', topo = '<p class="pdb-ajuda">Do mais perto para o mais longe das ' + l.fechou + ', a hora em que este lanche fechou.</p>';
+    if (sit === 'dois') topo += alerta('atencao', 'alerta', '<b>Dois pedidos batem com o que o Farol viu.</b> Ele não escolhe: diga qual era.');
+    if (sit === 'nenhum') { titulo = 'Pedidos abertos no KDS às ' + l.hora; topo = alerta('neutro', 'info', '<b>Nenhum pedido ficou pronto nesta bancada por volta das ' + l.fechou + '.</b> Pode ser de um pedido com mais lanches, que só fica pronto no último, ou da bancada ao lado. Estes estavam abertos quando ele começou.'); }
+    if (sit === 'hoje') { titulo = 'Pedidos abertos no KDS às 21:22'; topo = '<p class="pdb-ajuda">Da fila da cozinha do Regem: o que estava aberto quando o lanche começou. Bate 1 de 6.</p>'; }
+    let itens = PEDIDOS[sit].map(htmlPedido).join('');
+    let mais = '';
+    if (sit === 'perto' || sit === 'dois') {
+      mais = '<div>' + botao('secundario pdb-botao--mini', estado.outros ? 'Esconder os outros abertos' : 'Ver os outros 3 pedidos abertos', 'id="pdb-outros" data-acao="outros" aria-expanded="' + estado.outros + '" aria-controls="pdb-lista-outros"') + '</div>' +
+        '<ul class="pdb-pedidos" id="pdb-lista-outros"' + (estado.outros ? '' : ' hidden') + '>' + OUTROS.map(htmlPedido).join('') + '</ul>';
+    }
+    const nome = sit === 'perto' || sit === 'hoje' ? 'Numero 08 (pedido 131)' : sit === 'nenhum' ? 'Numero 08 (pedido 141)' : estado.escolhido ? 'pedido ' + estado.escolhido : '';
+    const certo = !!nome;
+    return '<div class="pdb-gaveta pdb-gaveta--larga" role="dialog" aria-labelledby="pdb-c-titulo" aria-describedby="pdb-c-desc" data-gaveta="lanche"><span class="pdb-alca" aria-hidden="true"></span>' +
+      '<header class="pdb-g-cab"><div class="pdb-g-cab-texto"><h2 id="pdb-c-titulo" class="pdb-g-titulo" tabindex="-1">Lanche das ' + l.hora + '</h2><p id="pdb-c-desc" class="pdb-g-desc">leitura ao vivo do canal 4 · fechou às ' + l.fechou + '</p></div>' + botao('fantasma pdb-botao--icone', ic('fechar'), 'data-acao="fechar-lanche" aria-label="Fechar a gaveta do lanche"') + '</header>' +
+      '<div class="pdb-g-corpo"><div class="pdb-conferir"><section class="pdb-viu" aria-labelledby="pdb-t-viu"><h3 class="pdb-secao-titulo" id="pdb-t-viu">O que o Farol viu</h3><div class="pdb-chips">' + l.viu.map((v) => chip('neutro', v)).join('') + '</div><p class="pdb-igual">O vídeo pintado e os passos ficam aqui, como já são hoje. Só a lista ao lado muda.</p></section>' +
+      '<section class="pdb-kds" aria-labelledby="pdb-t-kds"><header class="pdb-secao-cab"><h3 class="pdb-secao-titulo" id="pdb-t-kds">' + titulo + '</h3>' + (sit === 'hoje' ? chip('vazado', 'como é hoje') : '<span class="pdb-novo">novo</span>') + '</header>' + topo + '<ul class="pdb-pedidos">' + itens + '</ul>' + mais + '</section></div></div>' +
+      '<footer class="pdb-g-pe"><p class="pdb-g-pe-texto" role="status">' + (certo ? 'Certo guarda o lanche inteiro.' : 'Escolha o pedido na lista.') + '</p><div class="pdb-g-pe-botoes">' + botao('primario', certo ? ic('certo', 'pdb-ic--p') + 'Certo, é o ' + esc(nome) : 'Escolha o pedido', 'id="pdb-confirmar" ' + (certo ? 'data-acao="fora" data-texto="Guardado. No console, abre o próximo lanche da fila."' : 'disabled')) + '</div></footer></div>';
+  }
+
+  // ───────────────────────── montar a tela ─────────────────────────
+  function render(foco) {
+    $('#pdb-controles').innerHTML = htmlControles();
+    const cena = $('#pdb-cena');
+    if (estado.parte === 'notas') { cena.innerHTML = ''; cena.appendChild($('#pdb-notas').content.cloneNode(true)); }
+    else if (estado.parte === 'cartao') cena.innerHTML = htmlPagina(htmlCartao());
+    else {
+      const guarda = estado.sit.cartao;
+      if (estado.parte === 'gaveta' && estado.sit.gaveta === 'nova') estado.sit.cartao = 'sem'; else estado.sit.cartao = 'pronta';
+      const fundo = htmlPagina(htmlCartao());
+      estado.sit.cartao = guarda;
+      cena.innerHTML = '<div class="pdb-palco"><div class="pdb-atras" inert>' + fundo + '</div><div class="pdb-veu" aria-hidden="true"></div>' + (estado.parte === 'gaveta' ? htmlGaveta() : htmlConferir()) + '</div>';
+    }
+    explicar((EXPLICA[estado.parte] || {})[estado.sit[estado.parte]] || (estado.parte === 'notas' ? 'O que achei, os números, as decisões com a recomendada primeiro e o que falta para ir ao ar.' : ''));
+    if (foco) { const el = $(foco); if (el) el.focus({ preventScroll: false }); }
+  }
+  function explicar(t) { const el = $('#pdb-explica'); if (el.textContent !== t) el.textContent = t; }
+  function preparar() {
+    const s = estado.sit.gaveta;
+    estado.escolhido = null; estado.outros = false; estado.parados = false;
+    if (estado.parte === 'gaveta') {
+      if (s === 'nova') { estado.guardada = clone(NADA); estado.rascunho = clone(NADA); }
+      else { estado.guardada = clone(EXEMPLO); estado.rascunho = clone(EXEMPLO); if (s === 'falhou') estado.rascunho.md.dias = [0, 1, 2, 3, 4]; }
+    }
+  }
+  function irPara(parte, sit, foco) {
+    estado.parte = parte;
+    if (sit) estado.sit[parte] = sit;
+    if (parte === 'cartao' && (estado.sit.cartao === 'pronta' || estado.sit.cartao === 'semlado') && !frases(estado.guardada).length) estado.guardada = clone(EXEMPLO);
+    preparar();
+    render(foco);
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-acao]');
+    if (!b || b.disabled) return;
+    const a = b.dataset.acao, k = b.dataset.kds;
+    if (a === 'parte') irPara(b.dataset.parte, null, '#pdb-parte-' + b.dataset.parte);
+    else if (a === 'situacao') irPara(estado.parte, b.dataset.sit, '#pdb-sit-' + b.dataset.sit);
+    else if (a === 'tema') {
+      estado.tema = b.dataset.tema;
+      if (estado.tema === 'aparelho') document.documentElement.removeAttribute('data-tema'); else document.documentElement.setAttribute('data-tema', estado.tema);
+      render('#pdb-tema-' + estado.tema);
+    } else if (a === 'abrir-gaveta') irPara('gaveta', estado.sit.cartao === 'sem' ? 'nova' : 'mudar', '#pdb-g-titulo');
+    else if (a === 'fechar-gaveta') irPara('cartao', estado.sit.gaveta === 'nova' ? 'sem' : 'pronta', '#pdb-mudar');
+    else if (a === 'fechar-lanche') irPara('cartao', 'pronta', '#pdb-mudar');
+    else if (a === 'salvar') {
+      estado.guardada = clone(estado.rascunho);
+      const tem = frases(estado.guardada).length;
+      estado.parte = 'cartao'; estado.sit.cartao = tem ? 'pronta' : 'sem'; estado.sit.gaveta = 'mudar';
+      render('#pdb-mudar');
+      explicar(tem ? 'Salvo. A escolha vale para os lanches que chegarem a partir de agora.' : 'Salvo sem nenhum KDS: o Farol volta a comparar com todos os pedidos da loja.');
+    } else if (a === 'tentar-cartao') irPara('cartao', 'pronta', '#pdb-mudar');
+    else if (a === 'dia') {
+      const d = Number(b.dataset.dia), dias = estado.rascunho[k].dias;
+      estado.rascunho[k].dias = dias.includes(d) ? dias.filter((x) => x !== d) : dias.concat(d).sort();
+      render('#' + b.id);
+    } else if (a === 'todos-os-dias') { estado.rascunho[k].dias = TODOS.slice(); render('#pdb-d-' + k + '-0'); }
+    else if (a === 'lado') { estado.rascunho[k].lado = b.dataset.lado; render('#' + b.id); }
+    else if (a === 'e-este') { const n = Number(b.dataset.n); estado.escolhido = estado.escolhido === n ? null : n; render('#' + b.id); }
+    else if (a === 'outros') { estado.outros = !estado.outros; render('#pdb-outros'); }
+    else if (a === 'fora') explicar(b.dataset.texto);
+  });
+  document.addEventListener('change', (e) => {
+    const c = e.target.closest('input[data-kds]');
+    if (!c) return;
+    const k = c.dataset.kds;
+    if (c.checked) estado.rascunho[k] = { dias: TODOS.slice(), lado: 'todos' }; else delete estado.rascunho[k];
+    render('#pdb-k-' + k);
+  });
+  document.addEventListener('toggle', (e) => { if (e.target.id === 'pdb-parados') estado.parados = e.target.open; }, true);
+  document.addEventListener('keydown', (e) => {
+    const radio = e.target.closest && e.target.closest('[role="radio"]');
+    if (radio) {
+      const itens = $$('[role="radio"]', radio.closest('[role="radiogroup"]'));
+      const i = itens.indexOf(radio);
+      const j = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % itens.length : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i - 1 + itens.length) % itens.length : null;
+      if (j != null) { e.preventDefault(); itens[j].click(); return; }
+    }
+    if (e.key === 'Escape' && $('.pdb-gaveta')) { e.preventDefault(); $('.pdb-gaveta [data-acao^="fechar-"]').click(); }
+  });
+
+  // ───── para a conferência no navegador sem janela (medida) ─────
+  window.pdbSituacoes = () => Object.fromEntries(PARTES.map((p) => [p.id, p.situacoes.map((s) => s[0])]));
+  window.pdbEstado = (parte, sit) => { estado.guardada = clone(EXEMPLO); irPara(parte, sit || null); return $('#pdb-cena').textContent.length; };
+  irPara('cartao', 'pronta');
+})();
+</script>
+</body>
+</html>

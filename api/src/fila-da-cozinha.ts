@@ -23,6 +23,10 @@
 // Tolerante: pedido sem id, etapa ou hora de entrada, item sem descrição e
 // escolha sem tipo ou nome ficam de fora (e se conta quantos); resposta sem
 // a lista de pedidos é torta.
+//
+// O CAMINHO do pedido nos KDS (a v2.2 de lá, 23/12/2026) é outra função,
+// `caminhosDaFila`: fica na nuvem, para o treino automático. Não desce
+// para a loja, e a versão da fila dela não muda por causa dele.
 // =====================================================================
 
 import { createHash } from 'node:crypto';
@@ -170,6 +174,56 @@ export function filaParaOAgente(corpo: unknown): FilaDaCozinha | null {
     });
   }
   return { geradoEm: data(corpo.gerado_em), pedidos, foraDoFormato: fora.n };
+}
+
+export const LADOS_DA_TELA = ['par', 'impar'] as const;
+
+/** Um KDS da loja. O desligado também vem: um pedido guardado pode ter passado por ele. */
+export type KdsDaCozinha = { id: string; nome: string; ativo: boolean };
+
+/** O "Pronto" de um pedido num KDS que já ficou para trás: é a hora de quem montou ali. */
+export type PassagemNoKds = {
+  kdsId: string;
+  prontoEm: string;
+  /** Com a tela daquele KDS dividida em pares e ímpares, o lado do pedido. Nulo: tela inteira, ou o Regem da loja não disse. */
+  lado: (typeof LADOS_DA_TELA)[number] | null;
+  /** Quem liberou foi o despacho, sem o "Pronto" do KDS: a hora não é a de quem montou. */
+  forcado: boolean;
+};
+
+/** O KDS em que o pedido está (ou terminou) e os que ficaram para trás, na ordem. */
+export type CaminhoDoPedido = { kdsId: string | null; passagens: PassagemNoKds[] };
+
+/**
+ * Os KDS da loja e o caminho de cada pedido, pelo id. `kds` nulo e pedido fora do mapa = o Regem não disse (a versão de lá é
+ * anterior): não é "nenhum", e quem guarda não apaga o que já sabia. Tolerante: o KDS sem id ou nome e a passagem sem KDS ou
+ * hora ficam de fora.
+ */
+export function caminhosDaFila(corpo: unknown): { kds: KdsDaCozinha[] | null; porPedido: Map<string, CaminhoDoPedido> } {
+  const porPedido = new Map<string, CaminhoDoPedido>();
+  if (!ehObjeto(corpo)) return { kds: null, porPedido };
+  let kds: KdsDaCozinha[] | null = null;
+  if (Array.isArray(corpo.kds)) {
+    const porId = new Map<string, KdsDaCozinha>();
+    for (const k of corpo.kds) {
+      const id = ehObjeto(k) ? texto(k.id, 64) : null;
+      const nome = ehObjeto(k) ? texto(k.nome, 120) : null;
+      if (ehObjeto(k) && id && nome) porId.set(id, { id, nome, ativo: k.ativo !== false });
+    }
+    kds = [...porId.values()];
+  }
+  for (const p of Array.isArray(corpo.pedidos) ? corpo.pedidos : []) {
+    const id = ehObjeto(p) ? texto(p.id, 64) : null;
+    if (!ehObjeto(p) || !id || !Array.isArray(p.passagens)) continue;
+    const passagens = p.passagens.flatMap((x: unknown): PassagemNoKds[] => {
+      const kdsId = ehObjeto(x) ? texto(x.kds_id, 64) : null;
+      const prontoEm = ehObjeto(x) ? data(x.pronto_em) : null;
+      if (!ehObjeto(x) || !kdsId || !prontoEm) return [];
+      return [{ kdsId, prontoEm, lado: umDe(LADOS_DA_TELA, x.lado), forcado: x.forcado === true }];
+    });
+    porPedido.set(id, { kdsId: texto(p.kds_id, 64), passagens });
+  }
+  return { kds, porPedido };
 }
 
 /**
