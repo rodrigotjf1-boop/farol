@@ -33,13 +33,27 @@
 //   falhou       sem resposta, recusa ou resposta fora do contrato: tenta
 //                de novo em 2 minutos. Os pedidos guardados continuam.
 //
+// Junto do pedido vai o CAMINHO dele nos KDS (migration 068): por quais já
+// passou, a hora do "Pronto" de cada um e o lado da tela dividida. O pedido
+// que veio sem isso (o Regem numa versão anterior) não apaga o que já se
+// sabia dele.
+//
 // Sem dado de cliente: o Regem nem manda (`fila-da-cozinha.ts`).
 // =====================================================================
 
 import type pg from 'pg';
 
 import { decifrar } from './cifra.js';
-import { filaParaOAgente, type FilaDaCozinha, type ItemDaFila, type PedidoDaFila } from './fila-da-cozinha.js';
+import {
+  caminhosDaFila,
+  filaParaOAgente,
+  type CaminhoDoPedido,
+  type FilaDaCozinha,
+  type ItemDaFila,
+  type KdsDaCozinha,
+  type PassagemNoKds,
+  type PedidoDaFila,
+} from './fila-da-cozinha.js';
 import { lerEmSegundoPlano } from './leitura.js';
 import { contextoDoAcesso, ErroDoRegem, lerRetrato, type ConfigDoRegem } from './regem.js';
 
@@ -98,14 +112,21 @@ export type PedidoGuardado = {
   saiu_em: string | null;
   cancelado_em: string | null;
   itens: ItemDaFila[];
+  /** O KDS em que ele está, ou terminou. Só vale com `passagens` não nulo. */
+  kds_id: string | null;
+  /** Os KDS que ficaram para trás. Nulo = o Regem não disse: o que já estava guardado fica. */
+  passagens: PassagemNoKds[] | null;
 };
 
 /**
  * Os pedidos da fila como a tabela guarda: um por id (se o Regem mandar o mesmo duas vezes, vale o último — o
  * `on conflict` de uma instrução não aceita a mesma chave duas vezes), com os instantes em UTC. O pedido sem a hora
- * de entrada com fuso fica de fora e é contado.
+ * de entrada com fuso fica de fora e é contado; a passagem num KDS sem a hora com fuso também fica de fora.
  */
-export function pedidosParaGuardar(fila: Pick<FilaDaCozinha, 'pedidos'>): { pedidos: PedidoGuardado[]; semHora: number } {
+export function pedidosParaGuardar(
+  fila: Pick<FilaDaCozinha, 'pedidos'>,
+  caminhos: Map<string, CaminhoDoPedido> = new Map(),
+): { pedidos: PedidoGuardado[]; semHora: number } {
   const porId = new Map<string, PedidoGuardado>();
   let semHora = 0;
   for (const p of fila.pedidos) {
@@ -114,6 +135,7 @@ export function pedidosParaGuardar(fila: Pick<FilaDaCozinha, 'pedidos'>): { pedi
       semHora += 1;
       continue;
     }
+    const caminho = caminhos.get(p.id);
     porId.delete(p.id);
     porId.set(p.id, {
       id: p.id,
@@ -129,6 +151,13 @@ export function pedidosParaGuardar(fila: Pick<FilaDaCozinha, 'pedidos'>): { pedi
       saiu_em: instante(p.entregueEm),
       cancelado_em: instante(p.canceladoEm),
       itens: p.itens,
+      kds_id: caminho?.kdsId ?? null,
+      passagens: caminho
+        ? caminho.passagens.flatMap((x) => {
+            const prontoEm = instante(x.prontoEm);
+            return prontoEm ? [{ ...x, prontoEm }] : [];
+          })
+        : null,
     });
   }
   return { pedidos: [...porId.values()], semHora };
@@ -176,7 +205,7 @@ async function fechar(
   l: DaVez,
   desfecho: Exclude<DesfechoDaCozinha, 'ocupada'>,
   esperaMs: number,
-  mudou?: { conexao: string; versao: string; emProducao: number; guardou: boolean },
+  mudou?: { conexao: string; versao: string; emProducao: number; guardou: boolean; kds?: KdsDaCozinha[] | null },
 ): Promise<boolean> {
   const r = await cliente.query(
     `update cozinha_leitura
@@ -188,9 +217,20 @@ async function fechar(
             versao_do_regem = coalesce($6::text, versao_do_regem),
             em_producao = coalesce($7::int, em_producao),
             mudou_em = case when $4::text = 'lida' then now() else mudou_em end,
-            guardando_desde = case when $8::boolean then coalesce(guardando_desde, now()) else guardando_desde end
+            guardando_desde = case when $8::boolean then coalesce(guardando_desde, now()) else guardando_desde end,
+            kds = coalesce($9::jsonb, kds)
       where loja_id = $1 and lendo_desde = $2::timestamptz`,
-    [l.loja_id, l.vez, esperaMs, desfecho, mudou?.conexao ?? null, mudou?.versao ?? null, mudou?.emProducao ?? null, mudou?.guardou ?? false],
+    [
+      l.loja_id,
+      l.vez,
+      esperaMs,
+      desfecho,
+      mudou?.conexao ?? null,
+      mudou?.versao ?? null,
+      mudou?.emProducao ?? null,
+      mudou?.guardou ?? false,
+      mudou?.kds ? JSON.stringify(mudou.kds) : null,
+    ],
   );
   return (r.rowCount ?? 0) > 0;
 }
@@ -201,18 +241,22 @@ async function gravarPedidos(cliente: pg.PoolClient, lojaId: string, pedidos: Pe
   await cliente.query(
     `insert into pedido_da_cozinha as p
             (loja_id, regem_pedido_id, numero, origem, canal, consumo, etapa, alterado,
-             entrou_em, iniciado_em, pronto_em, saiu_em, cancelado_em, itens)
+             entrou_em, iniciado_em, pronto_em, saiu_em, cancelado_em, itens, kds_id, passagens)
      select $1, x.id, x.numero, x.origem, x.canal, x.consumo, x.etapa, coalesce(x.alterado, false),
-            x.entrou_em, x.iniciado_em, x.pronto_em, x.saiu_em, x.cancelado_em, coalesce(x.itens, '[]'::jsonb)
+            x.entrou_em, x.iniciado_em, x.pronto_em, x.saiu_em, x.cancelado_em, coalesce(x.itens, '[]'::jsonb),
+            x.kds_id, x.passagens
        from jsonb_to_recordset($2::jsonb) as x(
               id text, numero integer, origem text, canal text, consumo text, etapa text, alterado boolean,
               entrou_em timestamptz, iniciado_em timestamptz, pronto_em timestamptz, saiu_em timestamptz,
-              cancelado_em timestamptz, itens jsonb)
+              cancelado_em timestamptz, itens jsonb, kds_id text, passagens jsonb)
      on conflict (loja_id, regem_pedido_id) do update
         set numero = excluded.numero, origem = excluded.origem, canal = excluded.canal, consumo = excluded.consumo,
             etapa = excluded.etapa, alterado = excluded.alterado, entrou_em = excluded.entrou_em,
             iniciado_em = excluded.iniciado_em, pronto_em = excluded.pronto_em, saiu_em = excluded.saiu_em,
-            cancelado_em = excluded.cancelado_em, itens = excluded.itens, visto_por_ultimo_em = now()`,
+            cancelado_em = excluded.cancelado_em, itens = excluded.itens, visto_por_ultimo_em = now(),
+            -- o Regem não disse o caminho (versão anterior): fica o que já se sabia
+            kds_id = case when excluded.passagens is null then p.kds_id else excluded.kds_id end,
+            passagens = coalesce(excluded.passagens, p.passagens)`,
     [lojaId, JSON.stringify(pedidos)],
   );
 }
@@ -257,7 +301,8 @@ export async function lerFilaDaLoja(pool: pg.Pool, cfg: ConfigDoRegem, l: DaVez,
       log.warn({ regemLoja: linha.id }, 'fila guardada: o Regem respondeu fora do contrato');
       return (await fechar(pool, l, 'falhou', COZINHA.depoisDaFalhaMs)) ? 'falhou' : 'ocupada';
     }
-    const { pedidos, semHora } = pedidosParaGuardar(fila);
+    const { kds, porPedido } = caminhosDaFila(r.corpo);
+    const { pedidos, semHora } = pedidosParaGuardar(fila, porPedido);
     if (fila.foraDoFormato > 0 || semHora > 0) {
       log.warn({ regemLoja: linha.id, foraDoFormato: fila.foraDoFormato, semHora }, 'fila guardada: pedidos ou itens fora do contrato ficaram de fora');
     }
@@ -272,6 +317,7 @@ export async function lerFilaDaLoja(pool: pg.Pool, cfg: ConfigDoRegem, l: DaVez,
         versao: r.versao,
         emProducao,
         guardou: true,
+        kds,
       });
       if (!gravou) {
         // Outra volta pegou a loja (esta ficou presa mais de 2 min): ela grava a leitura dela.
@@ -387,7 +433,7 @@ export async function voltaDaCozinha(
     if (codigo === '42P01' || codigo === '42703') {
       if (!memoria.avisouQueFaltaMigrar) {
         memoria.avisouQueFaltaMigrar = true;
-        log.warn({}, 'a fila da cozinha guardada está parada: falta a migration 065. Enquanto isso, nenhuma fila é guardada');
+        log.warn({}, 'a fila da cozinha guardada está parada: falta a migration 065 ou a 068. Enquanto isso, nenhuma fila é guardada');
       }
       return;
     }

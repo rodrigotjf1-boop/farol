@@ -95,6 +95,19 @@ describe('fila da cozinha: o contrato', () => {
     assert.ok(!/"[a-z]+_[a-z_]+":/.test(texto), 'nenhuma chave do formato de lá');
   });
 
+  it('o caminho do pedido nos KDS não desce para a loja, nem muda a versão dela', () => {
+    const corpo = structuredClone(CONTRATO.doRegem);
+    assert.ok(corpo.kds.length >= 2 && corpo.pedidos.some((p: { passagens: unknown[] }) => p.passagens.length > 0), 'o exemplo tem o caminho');
+    const texto = JSON.stringify(CONTRATO.resposta);
+    for (const k of corpo.kds) assert.ok(!texto.includes(k.id) && !texto.includes(k.nome), k.nome);
+    for (const p of corpo.pedidos) {
+      p.kds_id = randomUUID();
+      p.passagens = [];
+    }
+    corpo.kds = [];
+    assert.equal(versaoDaFila(filaParaOAgente(corpo)!), CONTRATO.resposta.versao);
+  });
+
   it('tolerante: o que está fora do contrato fica de fora e é contado; sem a lista de pedidos é torta', () => {
     for (const torta of [null, [], 'fila', { versao: 'x' }, { pedidos: {} }]) assert.equal(filaParaOAgente(torta), null, JSON.stringify(torta));
     const bom = CONTRATO.doRegem.pedidos[1];

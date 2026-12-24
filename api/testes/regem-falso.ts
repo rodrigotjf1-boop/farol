@@ -102,9 +102,10 @@ export type RegemFalso = {
   leituraTorta: null | ((qual: 'catalogo' | 'fichas' | 'producao', corpo: Record<string, unknown>) => unknown);
   /**
    * A fila da cozinha que uma loja de lá responde em `GET /integracao/producao`:
-   * os pedidos, no formato de lá. Sem nada definido, a fila está vazia.
+   * os pedidos, no formato de lá, e os KDS da loja. Sem nada definido, a fila
+   * está vazia; sem os KDS, a resposta não traz a lista (o Regem de antes da v2.2).
    */
-  fila(lojaId: string, pedidos: unknown[]): void;
+  fila(lojaId: string, pedidos: unknown[], kds?: unknown[]): void;
   /** A autorização não inclui a fila (o escopo `producao.ler`): a fila responde 403, e o cardápio e as fichas seguem. */
   filaSemEscopo: boolean;
   /** Segura as respostas das leituras até `soltar()`: o teste mexe no meio de uma leitura. */
@@ -185,7 +186,7 @@ export async function subirRegemFalso(): Promise<RegemFalso> {
     fichas: real.fichas.fichas,
   };
   const cardapios = new Map<string, Cardapio>();
-  const filas = new Map<string, unknown[]>();
+  const filas = new Map<string, { kds?: unknown[]; pedidos: unknown[] }>();
   let segurando = false;
   const esperando: Array<() => void> = [];
   /** acesso → o registro do aviso dele */
@@ -300,7 +301,7 @@ export async function subirRegemFalso(): Promise<RegemFalso> {
     cardapio: (lojaId, c) => void cardapios.set(lojaId.toLowerCase(), c),
     amostra,
     leituraTorta: null,
-    fila: (lojaId, pedidos) => void filas.set(lojaId.toLowerCase(), pedidos),
+    fila: (lojaId, pedidos, kds) => void filas.set(lojaId.toLowerCase(), kds ? { kds, pedidos } : { pedidos }),
     filaSemEscopo: false,
     segurar: () => void (segurando = true),
     soltar: () => {
@@ -435,7 +436,7 @@ export async function subirRegemFalso(): Promise<RegemFalso> {
               ? { categorias: c.categorias, setores: c.setores, produtos: c.produtos }
               : qual === 'fichas'
                 ? { fichas: c.fichas }
-                : { pedidos: filas.get(lojaId.toLowerCase()) ?? [] };
+                : (filas.get(lojaId.toLowerCase()) ?? { pedidos: [] });
           // A versão é a impressão do conteúdo, como lá: muda quando o retrato muda.
           const versao = createHash('md5').update(JSON.stringify(retrato)).digest('hex');
           const corpo: Record<string, unknown> =

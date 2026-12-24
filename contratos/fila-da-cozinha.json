@@ -1,5 +1,5 @@
 {
-  "sobre": "A fila da cozinha descendo para a loja (A19, fatia 5): o que está em produção agora e o que ficou pronto há pouco, com os itens, a variação, as escolhas (o que acrescenta e o que tira) e a observação. A nuvem lê do Regem (GET /integracao/producao, escopo producao.ler — docs/integracao-farol.md §6, no repositório do Regem) com o acesso que a loja deu ao conectar, e entrega no formato do Farol. O agente nunca vê o acesso. 'doRegem' é a resposta de lá (o exemplo do contrato de lá); 'resposta' é exatamente o que desce para a loja a partir dela. Quem consome hoje: api/testes/fila-da-cozinha.test.ts. O agente lê este mesmo arquivo quando a parte da loja entrar (o pacote, com o 'pode' do dono).",
+  "sobre": "A fila da cozinha descendo para a loja (A19, fatia 5): o que está em produção agora e o que ficou pronto há pouco, com os itens, a variação, as escolhas (o que acrescenta e o que tira) e a observação. A nuvem lê do Regem (GET /integracao/producao, escopo producao.ler — docs/integracao-farol.md §6, no repositório do Regem) com o acesso que a loja deu ao conectar, e entrega no formato do Farol. O agente nunca vê o acesso. 'doRegem' é a resposta de lá (o exemplo do contrato de lá); 'resposta' é exatamente o que desce para a loja a partir dela: o caminho do pedido nos KDS ('kds', 'kds_id' e 'passagens', da v2.2 de lá, 23/12/2026) fica na nuvem, para o treino automático (api/src/cozinha-guardada.ts), e não desce. Quem consome hoje: api/testes/fila-da-cozinha.test.ts. O agente lê este mesmo arquivo quando a parte da loja entrar (o pacote, com o 'pode' do dono).",
   "autenticacao": "Authorization: Bearer <token do agente> — a loja sai do token, nunca de um parâmetro",
   "rota": "GET /v1/agentes/fila-da-cozinha",
   "pergunta": {
@@ -15,6 +15,11 @@
     "atualizado": true,
     "gerado_em": "2026-10-15T22:40:05.000Z",
     "loja_id": "5f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+    "kds": [
+      { "id": "8b9c0d1e-2f3a-4b4c-9d5e-6f7081920314", "nome": "Despacho", "ativo": true, "canal": null, "vai_para": null },
+      { "id": "9c0d1e2f-3a4b-4c5d-8e6f-708192031425", "nome": "Fritadeira delivery", "ativo": true, "canal": "delivery", "vai_para": null },
+      { "id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f70819203", "nome": "Montagem", "ativo": true, "canal": null, "vai_para": "8b9c0d1e-2f3a-4b4c-9d5e-6f7081920314" }
+    ],
     "pedidos": [
       {
         "id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
@@ -31,6 +36,10 @@
         "pronto_em": "2026-10-15T22:29:10.000Z",
         "entregue_em": null,
         "cancelado_em": null,
+        "kds_id": "8b9c0d1e-2f3a-4b4c-9d5e-6f7081920314",
+        "passagens": [
+          { "kds_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f70819203", "pronto_em": "2026-10-15T22:27:40.000Z", "lado": "impar", "forcado": false }
+        ],
         "itens": [
           {
             "id": "1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e",
@@ -61,6 +70,8 @@
         "pronto_em": null,
         "entregue_em": null,
         "cancelado_em": null,
+        "kds_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f70819203",
+        "passagens": [],
         "itens": [
           {
             "id": "3d4e5f60-7182-4d9e-bfa0-2b3c4d5e6f70",
@@ -108,6 +119,10 @@
         "pronto_em": null,
         "entregue_em": null,
         "cancelado_em": null,
+        "kds_id": "8b9c0d1e-2f3a-4b4c-9d5e-6f7081920314",
+        "passagens": [
+          { "kds_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f70819203", "pronto_em": "2026-10-15T22:39:20.000Z", "lado": null, "forcado": true }
+        ],
         "itens": [
           {
             "id": "5f607182-93a4-4fb0-91c2-4d5e6f708192",
