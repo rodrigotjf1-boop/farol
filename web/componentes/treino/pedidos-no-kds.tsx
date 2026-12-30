@@ -13,17 +13,25 @@
 //
 // Sem a fila para aquele horário (a loja sem o Regem, ou a nuvem ainda não
 // guardava), a conferência continua pela ficha, como antes.
+//
+// Desde 30/12/2026 (`mockups/farol-pedidos-da-bancada.html`, PB-8): com a
+// escolha da bancada, a lista começa pelos pedidos que ficaram PRONTOS nesta
+// bancada mais perto do fim do lanche, com o tempo escrito ("pronto 8 s
+// depois"); os outros ficam em "Ver os outros". Sem nenhum pronto aqui por
+// volta do fim, volta a lista dos abertos, com o aviso.
 // =====================================================================
 
 import { Check, Info, RefreshCw, TriangleAlert } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
-import { dataNaLoja, horaNaLoja } from '@/componentes/formatos';
+import { dataNaLoja, horaNaLoja, numero } from '@/componentes/formatos';
 import { Botao } from '@/componentes/ui/botao';
 import { AJUDA, ROTULO } from '@/componentes/ui/campo';
 import { Alerta, Chip, Ossos } from '@/componentes/ui/pecas';
-import type { PedidosAbertosNoKds } from '@/lib/api';
+import type { PedidosAbertosNoKds, PedidosDoLanche, ProntoPerto } from '@/lib/api';
 
+import { tempoAteOPronto } from './escolha-da-bancada';
+import { ehDaBancada, type ListaDaBancada, type ResultadoNaBancada } from './lista-da-bancada';
 import {
   lista,
   nomeFalado,
@@ -41,7 +49,7 @@ export type KdsNaTela =
   | { estado: 'sem-hora' }
   | { estado: 'carregando' }
   | { estado: 'erro'; mensagem: string }
-  | { estado: 'pronto'; r: PedidosAbertosNoKds };
+  | { estado: 'pronto'; r: PedidosDoLanche };
 
 /** A fila que a nuvem guardou vale para o horário do lanche: ela já guardava antes dele. */
 export function filaValeParaOHorario(r: PedidosAbertosNoKds): boolean {
@@ -69,6 +77,8 @@ export function PedidosNoKds({
   em,
   kds,
   resultado,
+  lista,
+  fechouAs,
   escolha,
   vistos,
   v,
@@ -80,7 +90,11 @@ export function PedidosNoKds({
   fuso: string;
   em: string | null;
   kds: KdsNaTela;
-  resultado: ResultadoDoKds | null;
+  resultado: ResultadoDoKds | ResultadoNaBancada | null;
+  /** A lista pela bancada (PB-8). Nula = sem escolha da bancada, ou o Regem não disse o caminho: a lista de sempre. */
+  lista: ListaDaBancada | null;
+  /** A hora em que o lanche fechou, com os segundos, no relógio da loja. */
+  fechouAs: string | null;
   escolha: EscolhaNoKds;
   vistos: Visto[];
   v: Vocabulario;
@@ -90,10 +104,11 @@ export function PedidosNoKds({
   aoTentarDeNovo: () => void;
 }) {
   const hora = em ? horaNaLoja(em, fuso) : null;
+  const pelaBancada = ehDaBancada(resultado) && !!lista?.aqui.length;
   return (
-    <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby={`${id}-kds`} data-pedidos-no-kds>
+    <section className="flex min-w-0 flex-col gap-2.5" aria-labelledby={`${id}-kds`} data-pedidos-no-kds={pelaBancada ? 'bancada' : 'abertos'}>
       <h3 id={`${id}-kds`} className="font-display text-[17px] font-extrabold uppercase leading-tight tracking-[.04em]">
-        {hora ? `Pedidos abertos no KDS às ${hora}` : 'Pedidos abertos no KDS'}
+        {pelaBancada ? 'Pedidos prontos nesta bancada' : hora ? `Pedidos abertos no KDS às ${hora}` : 'Pedidos abertos no KDS'}
       </h3>
       <Corpo
         id={id}
@@ -101,6 +116,8 @@ export function PedidosNoKds({
         hora={hora}
         kds={kds}
         resultado={resultado}
+        lista={lista}
+        fechouAs={fechouAs}
         escolha={escolha}
         vistos={vistos}
         v={v}
@@ -118,6 +135,8 @@ function Corpo({
   hora,
   kds,
   resultado,
+  lista,
+  fechouAs,
   escolha,
   vistos,
   v,
@@ -129,7 +148,9 @@ function Corpo({
   fuso: string;
   hora: string | null;
   kds: KdsNaTela;
-  resultado: ResultadoDoKds | null;
+  resultado: ResultadoDoKds | ResultadoNaBancada | null;
+  lista: ListaDaBancada | null;
+  fechouAs: string | null;
   escolha: EscolhaNoKds;
   vistos: Visto[];
   v: Vocabulario;
@@ -222,8 +243,34 @@ function Corpo({
     );
   }
 
+  if (ehDaBancada(resultado) && lista?.aqui.length) {
+    return (
+      <PelaBancada
+        id={id}
+        fuso={fuso}
+        r={resultado}
+        lista={lista}
+        fechouAs={fechouAs}
+        ligada={r.leitura.ligada}
+        nota={notaDaLeitura}
+        escolha={escolha}
+        vistos={vistos}
+        v={v}
+        aoEscolher={aoEscolher}
+      />
+    );
+  }
+
   const n = r.pedidos.length;
   const escolher = resultado.paresQueBatem !== 1 || resultado.manual;
+  // com a escolha da bancada, nenhum pedido ficou pronto aqui por volta do fim do lanche: a lista dos abertos, com o porquê
+  const nenhumPronto =
+    lista && !lista.aqui.length ? (
+      <Alerta icone={Info}>
+        <b className="font-semibold text-farol-tinta">Nenhum pedido ficou pronto nesta bancada por volta das {fechouAs ?? 'hora em que ele fechou'}.</b>{' '}
+        Pode ser de um pedido com mais lanches, que só fica pronto no último, ou da bancada ao lado. Estes estavam abertos quando ele começou.
+      </Alerta>
+    ) : null;
   const pedidoUnico = resultado.mesmoPedido ? resultado.avaliados.find((a) => a.bate)?.pedido.numero : null;
   let topo: ReactNode;
   if (n === 0) {
@@ -260,6 +307,7 @@ function Corpo({
 
   return (
     <div className="flex flex-col gap-2.5" data-com-fila>
+      {nenhumPronto}
       {topo}
       {!r.leitura.ligada && <p className={AJUDA}>A loja não está ligada ao Regem agora: estes são os pedidos que a nuvem guardou antes.</p>}
       {notaDaLeitura}
@@ -281,27 +329,161 @@ function Corpo({
           ))}
         </ul>
       )}
-      {resultado.paresQueBatem === 0 && v.lanches.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${id}-fora`} className={ROTULO}>
-            Era um lanche fora desta lista
-          </label>
-          <select
-            id={`${id}-fora`}
-            className="entrada"
-            value={escolha && 'fora' in escolha ? escolha.fora : ''}
-            onChange={(e) => aoEscolher(e.target.value ? { fora: e.target.value } : null)}
-            data-fora-da-lista
-          >
-            <option value="">Escolha o produto…</option>
-            {v.lanches.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </div>
+      {resultado.paresQueBatem === 0 && <ForaDaLista id={id} escolha={escolha} v={v} aoEscolher={aoEscolher} />}
+    </div>
+  );
+}
+
+/** "Era um lanche fora desta lista": o produto, quando nenhum pedido bate. */
+function ForaDaLista({ id, escolha, v, aoEscolher }: { id: string; escolha: EscolhaNoKds; v: Vocabulario; aoEscolher: (e: EscolhaNoKds) => void }) {
+  if (!v.lanches.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={`${id}-fora`} className={ROTULO}>
+        Era um lanche fora desta lista
+      </label>
+      <select
+        id={`${id}-fora`}
+        className="entrada"
+        value={escolha && 'fora' in escolha ? escolha.fora : ''}
+        onChange={(e) => aoEscolher(e.target.value ? { fora: e.target.value } : null)}
+        data-fora-da-lista
+      >
+        <option value="">Escolha o produto…</option>
+        {v.lanches.map((l) => (
+          <option key={l} value={l}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** "par: da bancada ao lado" — o pedido que ficou pronto do outro lado da tela dividida. */
+function doOutroLado(p: ProntoPerto): string {
+  return `${p.lado === 'par' ? 'par' : p.lado === 'impar' ? 'ímpar' : 'do outro lado'}: da bancada ao lado`;
+}
+
+/**
+ * A lista pela bancada (PB-8): os prontos aqui, do mais perto para o mais longe do fim do lanche, com o tempo escrito; o
+ * destaque é o que bate com o que o Farol viu. Os outros (os da bancada ao lado e os abertos no começo) ficam em "Ver os
+ * outros" — abertos de saída quando nenhum pronto aqui bate.
+ */
+function PelaBancada({
+  id,
+  fuso,
+  r,
+  lista,
+  fechouAs,
+  ligada,
+  nota,
+  escolha,
+  vistos,
+  v,
+  aoEscolher,
+}: {
+  id: string;
+  fuso: string;
+  r: ResultadoNaBancada;
+  lista: ListaDaBancada;
+  fechouAs: string | null;
+  ligada: boolean;
+  nota: ReactNode;
+  escolha: EscolhaNoKds;
+  vistos: Visto[];
+  v: Vocabulario;
+  aoEscolher: (e: EscolhaNoKds) => void;
+}) {
+  // "Ver os outros": nulo = como a lista abriu (aberto só quando nenhum pronto aqui bate); volta a isso a cada lanche
+  const [verOutros, setVerOutros] = useState<boolean | null>(null);
+  useEffect(() => setVerOutros(null), [lista]);
+  const outrosAbertos = verOutros ?? r.paresQueBatem === 0;
+  const escolher = r.paresQueBatem !== 1 || r.manual;
+  const aqui = new Map(lista.aqui.map((p) => [p.pedido.id, p]));
+  const aoLado = new Map(lista.outros.flatMap((o) => (o.pronto ? [[o.pedido.id, o.pronto] as const] : [])));
+  const pedidoUnico = r.mesmoPedido ? r.avaliados.find((a) => a.bate)?.pedido.numero : null;
+
+  let topo: ReactNode = null;
+  if (r.paresQueBatem > 1) {
+    topo = (
+      <Alerta tom="atencao" icone={TriangleAlert}>
+        <b className="font-semibold">
+          {r.mesmoPedido
+            ? `${quantos(r.paresQueBatem)} lanches ${pedidoUnico != null ? `do pedido ${pedidoUnico} ` : 'do mesmo pedido '}batem com o que o Farol viu.`
+            : `${quantos(r.pedidosQueBatem)} pedidos batem com o que o Farol viu.`}
+        </b>{' '}
+        Ele não escolhe: diga qual era.
+      </Alerta>
+    );
+  } else if (r.paresQueBatem === 0) {
+    topo = (
+      <Alerta icone={Info}>
+        <b className="font-semibold text-farol-tinta">Nenhum pedido pronto nesta bancada bate.</b> O Farol não escolhe: escolha o pedido aqui ou nos outros,
+        ou corrija um passo.
+      </Alerta>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5" data-com-fila data-pela-bancada>
+      <p className={AJUDA}>
+        Do mais perto para o mais longe {fechouAs ? `das ${fechouAs}, a hora em que este lanche fechou` : 'da hora em que este lanche fechou'}.
+      </p>
+      {topo}
+      {!ligada && <p className={AJUDA}>A loja não está ligada ao Regem agora: estes são os pedidos que a nuvem guardou antes.</p>}
+      {nota}
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {r.avaliados.map((a, i) => (
+          <CartaoDoPedido
+            key={a.pedido.id}
+            id={`${id}-pd-${a.pedido.id}`}
+            fuso={fuso}
+            a={a}
+            resultado={r}
+            escolha={escolha}
+            escolher={escolher}
+            vistos={vistos}
+            v={v}
+            aoEscolher={aoEscolher}
+            quando={aqui.has(a.pedido.id) ? tempoAteOPronto(aqui.get(a.pedido.id)!.segundos) : undefined}
+            marcas={i === 0 ? <Chip tom="atencao">o mais perto do fim do lanche</Chip> : null}
+          />
+        ))}
+      </ul>
+      {r.outros.length > 0 && (
+        <>
+          <div>
+            <Botao mini aria-expanded={outrosAbertos} aria-controls={`${id}-outros`} onClick={() => setVerOutros(!outrosAbertos)} data-ver-outros>
+              {outrosAbertos ? 'Esconder os outros pedidos' : `Ver os outros ${numero(r.outros.length)} ${r.outros.length === 1 ? 'pedido' : 'pedidos'}`}
+            </Botao>
+          </div>
+          {/* a classe decide, não só o `hidden`: o `flex` do Tailwind passa por cima do [hidden] do navegador (a conferência de 30/12 pegou) */}
+          <ul id={`${id}-outros`} hidden={!outrosAbertos} className={`m-0 list-none flex-col gap-2 p-0 ${outrosAbertos ? 'flex' : 'hidden'}`} data-outros-pedidos>
+            {r.outros.map((a) => {
+              const p = aoLado.get(a.pedido.id);
+              return (
+                <CartaoDoPedido
+                  key={a.pedido.id}
+                  id={`${id}-po-${a.pedido.id}`}
+                  fuso={fuso}
+                  a={a}
+                  resultado={r}
+                  escolha={escolha}
+                  escolher={escolher}
+                  vistos={vistos}
+                  v={v}
+                  aoEscolher={aoEscolher}
+                  quando={p ? tempoAteOPronto(p.segundos) : undefined}
+                  marcas={p ? <Chip tom="vazado">{doOutroLado(p)}</Chip> : null}
+                  simples
+                />
+              );
+            })}
+          </ul>
+        </>
       )}
+      {r.paresQueBatem === 0 && <ForaDaLista id={id} escolha={escolha} v={v} aoEscolher={aoEscolher} />}
     </div>
   );
 }
@@ -333,6 +515,9 @@ function CartaoDoPedido({
   vistos,
   v,
   aoEscolher,
+  quando,
+  marcas = null,
+  simples = false,
 }: {
   id: string;
   fuso: string;
@@ -343,6 +528,12 @@ function CartaoDoPedido({
   vistos: Visto[];
   v: Vocabulario;
   aoEscolher: (e: EscolhaNoKds) => void;
+  /** No lugar de "entrou 21:12": "pronto 8 s depois" (a lista pela bancada). */
+  quando?: string;
+  /** Os selos embaixo do número ("o mais perto do fim do lanche", "par: da bancada ao lado"). */
+  marcas?: ReactNode;
+  /** O pedido fora da conta do "quantos batem" (os outros da lista pela bancada): o porquê sem comparar com os vizinhos. */
+  simples?: boolean;
 }) {
   const p = a.pedido;
   const escolhaDaqui = escolha && 'pedidoId' in escolha && escolha.pedidoId === p.id ? escolha : null;
@@ -360,9 +551,12 @@ function CartaoDoPedido({
     <li className={`flex min-w-0 flex-col gap-1.5 rounded-[14px] px-3 py-2.5 ${borda}`} data-pedido={p.numero ?? p.id} data-bate={a.bate || undefined}>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <span className="font-display text-[17px] font-extrabold uppercase leading-tight tracking-[.03em]">{titulo}</span>
-        <span className="font-mono text-xs text-farol-suave">entrou {horaNaLoja(p.entrouEm, fuso)}</span>
+        <span className={`font-mono text-xs ${quando ? 'font-semibold text-farol-tinta' : 'text-farol-suave'}`} data-quando>
+          {quando ?? `entrou ${horaNaLoja(p.entrouEm, fuso)}`}
+        </span>
         <span className="ml-auto">{a.bate ? <Chip tom="ok">bate</Chip> : <Chip>não bate</Chip>}</span>
       </div>
+      {marcas && <div className="flex min-w-0 flex-wrap gap-1.5">{marcas}</div>}
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {a.itens.map((x) => (
           <LinhaDoItem
@@ -394,7 +588,7 @@ function CartaoDoPedido({
         ))}
       </ul>
       <p className={`text-[12.5px] leading-snug ${a.bate ? 'text-farol-tinta' : 'text-farol-suave'}`} data-porque>
-        {a.bate ? porqueBate(a, resultado, vistos, v) : `não bate: ${porqueNao(a, v)}`}
+        {a.bate ? porqueBate(a, resultado, vistos, v, simples) : `não bate: ${porqueNao(a, v)}`}
       </p>
       {escolher && !porItem && lanches.length === 1 && (
         <div className="flex flex-wrap gap-2">
@@ -452,16 +646,18 @@ function LinhaDoItem({ x, v, bate, acao }: { x: ItemAvaliado; v: Vocabulario; ba
   );
 }
 
-function porqueBate(a: PedidoAvaliado, r: ResultadoDoKds, vistos: Visto[], v: Vocabulario): string {
+function porqueBate(a: PedidoAvaliado, r: ResultadoDoKds, vistos: Visto[], v: Vocabulario, simples = false): string {
   const x = a.batem[0]!;
   const produto = x.lanche && x.produto && x.lanche !== x.produto ? `${x.lanche} do ${x.produto}` : (x.produto ?? x.item.descricao);
   const viu = lista(vistos.map((y) => nomeFalado(v, y.opcoes[0]!, y.nome)));
-  if (r.paresQueBatem !== 1) return `bate: ${produto} — ${viu}`;
+  if (r.paresQueBatem !== 1 || simples) return `bate: ${produto} — ${viu}`;
   // o que só este pedido tem, entre os abertos (o porquê do destaque)
   const outros = new Set<string>();
   for (const b of r.avaliados) if (b !== a) for (const y of b.itens) for (const k of y.esperado) outros.add(k);
   const unicos = vistos.filter((y) => !y.opcoes.some((o) => outros.has(o))).map((y) => nomeFalado(v, y.opcoes[0]!, y.nome));
-  return `bate: ${produto} — ${viu}; ${unicos.length ? `só este pedido tem ${lista(unicos)}` : 'nenhum outro pedido aberto bate'}`;
+  // pela bancada, os vizinhos são os prontos aqui por volta do fim do lanche; senão, os abertos no começo
+  const vizinhos = ehDaBancada(r) ? 'nenhum outro pedido perto bate' : 'nenhum outro pedido aberto bate';
+  return `bate: ${produto} — ${viu}; ${unicos.length ? `só este pedido tem ${lista(unicos)}` : vizinhos}`;
 }
 
 function porqueNao(a: PedidoAvaliado, v: Vocabulario): string {

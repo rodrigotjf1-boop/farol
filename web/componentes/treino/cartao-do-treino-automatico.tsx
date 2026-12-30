@@ -18,6 +18,10 @@
 //     sem ingrediente visto — e, sem a fila do Regem, o aviso e a amostra.
 //
 // Os números da regra (90 segundos, 40%, 20%, 1 em 20) vêm da API: são os que ela usa.
+//
+// Desde 30/12/2026 (o protótipo `mockups/farol-pedidos-da-bancada.html`, PB-1), o
+// bloco "Pedidos desta bancada" mora aqui, em todos os estados do cartão: com a
+// escolha, a regra passa a falar "desta bancada" e a hora do "Pronto" da montagem.
 // =====================================================================
 
 import { RefreshCw, TriangleAlert, Zap } from 'lucide-react';
@@ -30,6 +34,7 @@ import { AJUDA } from '@/componentes/ui/campo';
 import { Alerta, CARTAO, Chip, Ossos } from '@/componentes/ui/pecas';
 import { ErroDaApi, treinoApi, type NoiteDoTreino, type TreinoAutomatico } from '@/lib/api';
 
+import { PedidosDaBancada, temEscolha, useBancadaDoTreino } from './pedidos-da-bancada';
 import { diaDaNoite } from './pelo-farol';
 
 export type AutomaticoNaTela = { estado: 'carregando' } | { estado: 'erro'; mensagem: string } | { estado: 'pronto'; a: TreinoAutomatico };
@@ -59,6 +64,11 @@ export function CartaoDoTreinoAutomatico({
   const [perguntando, setPerguntando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  // os pedidos desta bancada: lidos aqui porque a regra do cartão muda com eles
+  const { bancada, lerDeNovo } = useBancadaDoTreino(lojaId);
+  const comBancada = temEscolha(bancada);
+  const daBancada = bancada.estado === 'pronto' ? bancada.b.regra : null;
+  const bloco = <PedidosDaBancada lojaId={lojaId} fuso={fuso} bancada={bancada} aoTentarDeNovo={lerDeNovo} />;
 
   if (auto.estado === 'carregando') {
     return (
@@ -88,11 +98,16 @@ export function CartaoDoTreinoAutomatico({
   const r = a.regra;
   const regra = (
     <p className="max-w-[90ch] rounded-r-[10px] border-l-[3px] border-farol-facho bg-farol-painel-2 px-3 py-2.5 text-[13.5px]" data-regra>
-      <b className="font-bold">A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só dos pedidos que ficam prontos no KDS
-      até {numero(r.prontoAteS ?? 90)} segundos depois de o lanche fechar, ele viu ao menos {porCento(r.parteDaFicha)} da ficha desse lanche, não teve
-      dúvida e a chance de ser coincidência é de até {porCento(r.coincidencia ?? 0.2)}; o resto vem para você.
+      <b className="font-bold">A regra:</b> confirma sozinho quando os ingredientes que o Farol viu batem com UM só dos pedidos{' '}
+      {comBancada && daBancada
+        ? `desta bancada que ficam prontos no KDS de ${numero(daBancada.prontoAntesS)} segundos antes a ${numero(daBancada.prontoDepoisS)} segundos depois de o lanche fechar`
+        : `que ficam prontos no KDS até ${numero(r.prontoAteS ?? 90)} segundos depois de o lanche fechar`}
+      , ele viu ao menos {porCento(r.parteDaFicha)} da ficha desse lanche, não teve dúvida e a chance de ser coincidência é de até{' '}
+      {porCento(r.coincidencia ?? 0.2)}; o resto vem para você.
     </p>
   );
+  // "logo depois dele" (a regra de antes) ou "perto do fim dele, nesta bancada"
+  const quaisPedidos = comBancada ? 'dos pedidos desta bancada que ficam prontos no KDS perto do fim dele' : 'dos pedidos que ficam prontos no KDS logo depois dele';
 
   async function mudar(ligado: boolean) {
     setOcupado(true);
@@ -125,9 +140,10 @@ export function CartaoDoTreinoAutomatico({
     return (
       <Moldura estado={<Chip>desligado</Chip>} dado="desligado">
         <p className="max-w-[82ch]">
-          Hoje toda leitura espera alguém conferir. Ligado, o Farol confirma sozinho o lanche que bate com um só dos pedidos que ficam prontos no KDS
-          logo depois dele, sem dúvida, e só o resto vem para você.
+          Hoje toda leitura espera alguém conferir. Ligado, o Farol confirma sozinho o lanche que bate com um só {quaisPedidos}, sem dúvida, e só o
+          resto vem para você.
         </p>
+        {bloco}
         {regra}
         <p className={`${AJUDA} max-w-[90ch]`}>
           Nasce desligado; quem liga é a diretoria. Enquanto estiver desligado, o envio do material para conferir segue como está hoje. Ligado, o
@@ -158,8 +174,8 @@ export function CartaoDoTreinoAutomatico({
             </p>
             <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px]">
               <li>
-                Já na primeira noite, o Farol confirma sozinho o lanche que bate com um só dos pedidos que ficam prontos no KDS logo depois dele. Dois
-                lanches que batem (dois pedidos, ou dois lanches da mesma família) vêm para você.
+                Já na primeira noite, o Farol confirma sozinho o lanche que bate com um só {quaisPedidos}. Dois lanches que batem (dois pedidos,
+                ou dois lanches da mesma família) vêm para você.
               </li>
               <li>1 em {r.auditoriaUmEm} dos confirmados sozinhos vem para você conferir.</li>
               <li>O computador da loja volta a mandar todos os lanches da noite, e &ldquo;Para conferir&rdquo; traz só as dúvidas.</li>
@@ -202,6 +218,7 @@ export function CartaoDoTreinoAutomatico({
           {a.mudouEm ? `Ligado em ${dataNaLoja(a.mudouEm, fuso)} às ${horaNaLoja(a.mudouEm, fuso)}${a.mudouPor ? `, por ${a.mudouPor}` : ''}. ` : 'Ligado. '}
           O primeiro resumo sai depois que a loja fechar. Até lá, &ldquo;Para conferir&rdquo; segue como está.
         </p>
+        {bloco}
         {regra}
         {erroDaMudanca}
         {desligar && <div className="flex flex-wrap items-center gap-2.5">{desligar}</div>}
@@ -228,6 +245,7 @@ export function CartaoDoTreinoAutomatico({
         </Alerta>
       )}
       <ResumoDaNoite noite={noite} />
+      {bloco}
       {regra}
       <p className="max-w-[82ch]">
         1 em {r.auditoriaUmEm} dos confirmados sozinhos também vem para você, para conferir o Farol. Cada lanche em &ldquo;Para conferir&rdquo; é 1

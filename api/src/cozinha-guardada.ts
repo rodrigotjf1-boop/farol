@@ -55,6 +55,7 @@ import {
   type PedidoDaFila,
 } from './fila-da-cozinha.js';
 import { lerEmSegundoPlano } from './leitura.js';
+import type { PedidoNosKds } from './pedidos-da-bancada.js';
 import { contextoDoAcesso, ErroDoRegem, lerRetrato, type ConfigDoRegem } from './regem.js';
 
 /** Os tempos da fila guardada. Mutável só para os testes. */
@@ -505,6 +506,9 @@ function itemAberto(bruto: unknown): ItemAberto | null {
   };
 }
 
+/** Um pedido com o caminho dele nos KDS. `caminho` nulo = o Regem não disse (a versão de lá é anterior). */
+export type PedidoComOCaminho = { pedido: PedidoAberto; caminho: PedidoNosKds | null };
+
 /** Um pedido guardado como a consulta o traz. */
 type LinhaDoPedido = {
   id: string;
@@ -612,4 +616,29 @@ export async function pedidosEmVolta(pool: pg.Pool, lojaId: string, em: Date, ho
     [lojaId, em.toISOString(), horas],
   );
   return r.rows.map(pedidoAberto);
+}
+
+/**
+ * Os pedidos que entraram num período, cada um com o caminho dele nos KDS — para a regra só com os pedidos desta bancada
+ * (migration 069). `naoSaiuAntesDe` = os que naquela hora ainda estavam na cozinha: nem prontos no último KDS, nem entregues,
+ * nem cancelados. A hora do "Pronto" DESTA bancada quem acha é `prontoNaBancada`; a dos outros KDS do caminho vem antes.
+ */
+export async function pedidosComCaminho(
+  pool: pg.Pool,
+  lojaId: string,
+  l: { entrouDe: Date; entrouAte: Date; naoSaiuAntesDe?: Date },
+): Promise<PedidoComOCaminho[]> {
+  const r = await pool.query<LinhaDoPedido & { pronto_em: Date | null; kds_id: string | null; passagens: PassagemNoKds[] | null }>(
+    `select ${COLUNAS_DO_PEDIDO}, pronto_em, kds_id, passagens
+       from pedido_da_cozinha
+      where loja_id = $1
+        and entrou_em between $2::timestamptz and $3::timestamptz
+        and ($4::timestamptz is null or least(pronto_em, saiu_em, cancelado_em) is null or least(pronto_em, saiu_em, cancelado_em) >= $4::timestamptz)
+      order by entrou_em, regem_pedido_id`,
+    [lojaId, l.entrouDe.toISOString(), l.entrouAte.toISOString(), l.naoSaiuAntesDe?.toISOString() ?? null],
+  );
+  return r.rows.map((p) => ({
+    pedido: pedidoAberto(p),
+    caminho: p.passagens && { origem: p.origem, prontoEm: p.pronto_em ? p.pronto_em.toISOString() : null, kdsId: p.kds_id, passagens: p.passagens },
+  }));
 }

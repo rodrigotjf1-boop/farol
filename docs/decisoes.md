@@ -11860,3 +11860,94 @@ do histórico do Regem):
 quando o Regem volta à versão de antes, e que nada disso desce para a loja (43 nos dois arquivos, com os que já existiam; mais
 285 vizinhos), contra o Postgres real num banco descartável com as 68 migrations. Oito estragos de propósito: os testes
 reprovam os oito. A migration aplicada de novo não muda nada.
+
+## 23/12/2026 · Os pedidos desta bancada: a regra só com eles e a escolha por câmera (API; migration 069)
+
+A segunda parte da entrada de cima, do lado da API. **Só vai ao ar com o protótipo aprovado e junto das telas**: sem escolha
+guardada, nada muda no treino.
+
+**A escolha** (`bancada_da_camera`, uma linha por câmera): os KDS em que a bancada toca em "Pronto", os dias da semana e, com
+a tela dividida, o lado. Quem vê é quem confere o treino; quem muda é a diretoria (PB-6).
+- `GET /v1/lojas/:id/treino/bancada` — as câmeras com a escolha, os KDS com os pedidos da última noite e se o lado já chega;
+- `PUT /v1/lojas/:id/treino/bancada/:pontoId` — a escolha inteira. Leva de volta o `mudouEm` que a tela leu: se alguém mudou
+  no meio, 409 com a escolha de agora, e nada gravado. A câmera é travada antes da leitura, então duas pessoas salvando
+  juntas passam uma de cada vez;
+- `GET /v1/lojas/:id/treino/lanches/:lancheId/pedidos` — a lista de quem confere (PB-8): os prontos nesta bancada até 90 s
+  do fim do lanche, o mais perto primeiro e os da bancada ao lado no fim; e os abertos no começo, como sempre.
+Contrato: `contratos/pedidos-da-bancada.json`.
+
+**A regra** (`api/src/pedidos-da-bancada.ts`): com a escolha, o lanche só é comparado com os pedidos que ficaram prontos NESTA
+bancada de 30 s antes a 30 s depois de ele fechar. A hora de cada pedido sai, nesta ordem:
+1. da passagem pelo KDS escolhido (a de quem montou; a que o despacho liberou no lugar dele não vale). Com a tela dividida, só
+   a do lado da bancada;
+2. do "Pronto" do pedido, se ele terminou no KDS escolhido;
+3. do "Pronto" do pedido SEM KDS (o canal que a loja não separa em estações), se o KDS escolhido atende o canal dele e não manda
+   para outro.
+
+- **A chance de coincidência passa a ser a dos pedidos desta bancada:** é deles que um pedido por perto, por acaso, viria.
+- **O Regem que não diz o caminho de um pedido por perto** (a versão de lá é anterior): não dá para saber de quem ele é, e o
+  lanche vai pela regra da loja inteira. O que já tinha saído quando o lanche fechou não atrapalha.
+- **Dia sem KDS escolhido:** nenhum pedido é desta bancada, e o lanche fica para a pessoa.
+- **O que já foi confirmado fica como está (PB-9):** a marca do lanche guarda os KDS usados; a revisão (ERR-185) só usa a
+  escolha no que foi decidido com ela.
+
+**A prova, pelo caminho da rota** (as duas noites com KDS, a fila e o caminho reais dos pedidos no Postgres, e o controle com
+os itens embaralhados entre os pedidos):
+
+| Regra | Confirmou | No embaralhado |
+|---|---|---|
+| a de hoje (a loja inteira, pelo último KDS) | 18 | 2,5 |
+| **com a escolha da bancada** | **25** | **2,0** |
+
+Uma prova que a regra não usa: sete vezes, dois lanches montados lado a lado caíram no mesmo pedido, e nas sete o pedido tinha
+mesmo duas ou três unidades daquele lanche.
+
+**O limite do delivery:** o pedido que sai sem ninguém tocar em "Pronto" no KDS não tem hora, e não entra na conta.
+
+**Testes:** 14 novos (`api/testes/pedidos-da-bancada.test.ts`) — a escolha torta, o dia da noite, 22 caminhos de pedido, a
+contagem, quem vê e quem muda, duas pessoas salvando juntas, as pontas da janela, os dias, o lado, o delivery sem KDS, o Regem
+que não diz, a coincidência, a revisão e a lista —, mais 144 vizinhos, contra o Postgres real num banco descartável com as 69
+migrations. Vinte e quatro estragos de propósito: os testes reprovam os vinte e quatro.
+
+## 30/12/2026 · Os pedidos desta bancada: as telas (protótipo aprovado), e a regra vai ao ar junto delas (migration 069)
+
+O dono aprovou o protótipo em 30/12 ("o prototipo esta aprovado / continue"), com as recomendadas PB-1 a PB-9. As telas
+entram no mesmo PR da regra e da API da entrada de cima: sem escolha guardada, nada muda no treino.
+
+**O bloco "Pedidos desta bancada"** (Treinamento › Lanches, dentro do cartão "Treino automático", PB-1), uma vez por câmera e
+também com o treino desligado:
+- o Regem ainda não mandou a lista de KDS da loja: diz isso, e o botão fica apagado;
+- sem escolha: o aviso de que o Farol compara cada lanche com todos os pedidos da loja, e "Escolher os pedidos" (só a
+  diretoria; a gerência lê "Só a diretoria escolhe os pedidos desta bancada.", PB-6);
+- com escolha: o resumo por dias ("Segunda a quinta: Montagem e Montagem delivery", "Sexta a domingo: só Montagem", "Com a
+  tela dividida: só os ímpares"), quem escolheu e quando, e o aviso enquanto o Regem da loja não manda o lado da tela
+  dividida ("até lá, contam todos os pedidos do Montagem").
+- A regra escrita no cartão diz, com escolha, "dos pedidos desta bancada que ficam prontos no KDS de 30 segundos antes a 30
+  segundos depois de o lanche fechar".
+
+**A gaveta** (PB-2 a PB-5): cada KDS com a contagem da última noite ou dos 7 dias; o desligado e o que não teve pedido ficam
+recolhidos no fim, salvo se já estão marcados (o marcado e desligado leva o aviso). Para cada marcado, os dias (sete botões
+e "Todos os dias") e o lado (todos, pares ou ímpares, como grupo de rádio). "Como fica" escreve a escolha antes de salvar, e
+a ajuda da noite que passa da meia-noite (conta no dia em que começou, até as 6 h). Salvar só acende com mudança e com ao
+menos um dia em cada KDS marcado. **Quem mudou no meio** (409): a gaveta relê, mostra como está agora, avisa que nada foi
+salvo e mantém o que a pessoa fez; salvar de novo vale a dela. A gerência abre a gaveta só para ler ("Ver" e "Fechar").
+
+**A lista de quem confere** (PB-8): com escolha, "Pedidos prontos nesta bancada", do mais perto para o mais longe da hora em
+que o lanche fechou, com o tempo escrito ("pronto 8 s depois") e o selo no mais perto. O que bate se decide entre os prontos
+desta bancada, como na regra da nuvem; os outros (os da bancada ao lado, com o selo "par: da bancada ao lado", e os abertos
+no começo do lanche) ficam em "Ver os outros N pedidos", que abre sozinho quando nada daqui bate. Sem nenhum pronto aqui, a
+lista de sempre, com o aviso de que pode ser um pedido com mais lanches ou da bancada ao lado. A lógica da lista mora em
+`web/componentes/treino/lista-da-bancada.ts`, fora da `regra-da-bancada.ts`, que tem cópia conferida na API.
+
+**Divergências do protótipo:** sem o selo "novo" no cartão; "Ver os outros N pedidos" (o protótipo: "pedidos abertos", mas
+os outros também trazem a bancada ao lado); o texto do aviso de quem mudou no meio, que traz a escolha de agora dentro dele;
+a gerência abre a gaveta por "Ver".
+
+**A conferência de tela** (num banco descartável com as 69 migrations, a API e o console de verdade, Chrome sem janela): os
+quatro estados do bloco, a gaveta (marcar, dias, lado, sem dia, salvar, salvar sem mexer, quem mudou no meio), a gerência, a
+lista pela bancada e a sem nenhum pronto, em 320, 375, 768 e 1440 px, nos dois temas, sem rolagem de lado: 85 de 85. Ela
+achou dois defeitos antes do envio, já corrigidos: o KDS desligado que conta os pedidos sem KDS ia para os "em uso"; e a
+lista dos outros aparecia aberta com o botão dizendo "Ver" — o `hidden` perdia para o `flex` do Tailwind.
+
+**Depois do deploy:** quem escolhe na tela é o dono — Montagem balcão todos os dias, só os ímpares; Montagem delivery de
+segunda a quinta. O lado só chega com o Regem da loja na versão que grava o toque do KDS.

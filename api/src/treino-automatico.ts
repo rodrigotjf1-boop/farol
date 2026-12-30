@@ -15,6 +15,9 @@
 //     confirma sozinho, pelo mesmo caminho da conferência da pessoa
 //     (`conferencia-do-lanche.ts`); 1 em 20 desses fica para a pessoa (B3-3
 //     a B3-5);
+//   • com os pedidos desta bancada escolhidos (migration 069), só contam os que
+//     ficaram prontos no KDS dela, de 30 s antes a 30 s depois de ele fechar
+//     (`pedidos-da-bancada.ts`);
 //   • sem a fila da noite, nada sozinho: fica para a pessoa a amostra de 20
 //     por canal (a loja manda as dúvidas primeiro); o resto sai como "pulado",
 //     sem as fotos (B3-7);
@@ -36,12 +39,20 @@ import type pg from 'pg';
 import { ehPao } from './bancada/passos-puros.js';
 import { semCoincidencia, treinoAutomatico, type ComboDaBase, type DecisaoDoTreino, type LancheDoTreino } from './bancada/regra-da-bancada.js';
 import type { FichasDaLoja } from './conferencia-do-lanche.js';
-import { leituraDaFila, pedidosEmVolta, pedidosProntosLogoDepois, type LeituraDaCozinha } from './cozinha-guardada.js';
+import {
+  leituraDaFila,
+  pedidosComCaminho,
+  pedidosEmVolta,
+  pedidosProntosLogoDepois,
+  type LeituraDaCozinha,
+  type PedidoComOCaminho,
+} from './cozinha-guardada.js';
 import { estudarFichas } from './estudo-das-fichas.js';
 import { lerBase, type Base } from './fichas.js';
 import { chaveDoIngrediente, ingredientesDaBase } from './ingredientes.js';
 import { outrosNomesDaLoja } from './outros-nomes.js';
 import { familiasDoEstudo, ondeCadaIngredienteEntra } from './para-rever.js';
+import { bancadaDaCamera, diaDaNoite, prontoNaBancada, type Bancada } from './pedidos-da-bancada.js';
 import type { EtapaLida } from './treino.js';
 
 /** Os números do treino automático. Mutável só para os testes. */
@@ -65,6 +76,11 @@ export const TREINO_AUTOMATICO = {
    * o lanche fechar, de 2 a 14 vezes mais do que o acaso; passados os 90 s, tanto quanto o acaso.
    */
   prontoDepoisDoFimS: 90,
+  /**
+   * PB-4: com os pedidos desta bancada escolhidos, a hora é a do "Pronto" de quem montou, e ela fica junto do fim do lanche:
+   * de tanto antes a tanto depois. Medido nas mesmas duas noites: 5 vezes mais do que o acaso de 30 s antes a 15 s depois.
+   */
+  naBancada: { prontoAntesDoFimS: 30, prontoDepoisDoFimS: 30 },
   /** ERR-185: a noite do lanche, para a chance de coincidência: os pedidos que entraram até tantas horas antes ou depois. */
   horasDaNoite: 12,
 };
@@ -133,6 +149,8 @@ export function filaValeParaOLanche(leitura: LeituraDaCozinha, em: Date, ate: Da
 
 /** O lanche que chegou da loja, como a regra precisa. */
 export type LancheRecebido = {
+  /** A câmera, para os pedidos da bancada dela. Nulo = a loja não disse, ou a escolha não vale para este lanche (a revisão). */
+  pontoId: string | null;
   /** A chave da gravação e a do lanche: o sorteio de 1 em 20 é por elas (as mesmas a cada envio). */
   gravacao: string;
   chave: string;
@@ -205,6 +223,8 @@ export type DecididoPeloFarol = {
   /** O instante do lanche em que a fila foi lida. */
   em: string | null;
   leitura: LeituraDaCozinha | null;
+  /** Só os pedidos desta bancada entraram na conta: os KDS dela no dia da noite. Ausente = os da loja inteira. */
+  bancada?: string[];
 };
 
 /** Ligado: a regra do lanche, pela fila do instante dele. Desligado: nulo (o lanche fica como sempre foi). */
@@ -226,6 +246,11 @@ async function decidirOLanche(pool: pg.Pool, lojaId: string, lanche: LancheReceb
   const fechou = new Date(Math.max(Date.parse(lanche.fechouEm ?? em), comecou.getTime()));
   // a leitura ANTES dos pedidos: o que ela diz que a nuvem já leu está neles
   const leitura = await leituraDaFila(pool, lojaId);
+  const bancada = lanche.pontoId ? await bancadaDaCamera(pool, lojaId, lanche.pontoId) : null;
+  if (bancada) {
+    const pelaBancada = await decidirPelaBancada(pool, lojaId, d, bancada, { comecou, fechou, leitura });
+    if (pelaBancada) return { fichas, em, leitura, ...pelaBancada };
+  }
   const { entradaDepoisDoComecoS, prontoDepoisDoFimS, horasDaNoite } = TREINO_AUTOMATICO;
   const vale = filaValeParaOLanche(leitura, comecou, new Date(fechou.getTime() + prontoDepoisDoFimS * 1000));
   if (!vale) return { fichas, regra: treinoAutomatico(d, []), semFila: true, em, leitura };
@@ -246,6 +271,43 @@ async function decidirOLanche(pool: pg.Pool, lojaId: string, lanche: LancheReceb
     em,
     leitura,
   };
+}
+
+/**
+ * A regra só com os pedidos desta bancada (PB-2 a PB-5): os que ficaram prontos no KDS dela, no lado dela, por volta do fim
+ * do lanche. A chance de coincidência é a de um lanche qualquer da noite DESTA bancada. Nulo = o Regem não disse o caminho de
+ * algum pedido por perto (a versão de lá é anterior): não dá para saber de quem ele é, e vale a regra da loja inteira.
+ */
+async function decidirPelaBancada(
+  pool: pg.Pool,
+  lojaId: string,
+  d: LancheDoTreino,
+  b: Bancada,
+  l: { comecou: Date; fechou: Date; leitura: LeituraDaCozinha },
+): Promise<Pick<DecididoPeloFarol, 'regra' | 'semFila' | 'bancada'> | null> {
+  const { entradaDepoisDoComecoS, naBancada, horasDaNoite, viradaDaNoiteH } = TREINO_AUTOMATICO;
+  const dia = diaDaNoite(l.comecou, b.fuso, viradaDaNoiteH);
+  const doDia = b.escolha.filter((k) => k.dias.includes(dia));
+  const bancada = doDia.map((k) => k.kdsId);
+  const emVolta = (instante: Date, s: number) => new Date(instante.getTime() + s * 1000);
+  const de = emVolta(l.fechou, -naBancada.prontoAntesDoFimS);
+  const ate = emVolta(l.fechou, naBancada.prontoDepoisDoFimS);
+  if (!filaValeParaOLanche(l.leitura, l.comecou, ate)) return { regra: treinoAutomatico(d, []), semFila: true, bancada };
+  const entrouDe = emVolta(l.comecou, -horasDaNoite * 3600);
+  // a fila deste lanche: quem entrou até logo depois do começo dele e, quando ele fechou, ainda não tinha saído
+  const naFila = await pedidosComCaminho(pool, lojaId, { entrouDe, entrouAte: emVolta(l.comecou, entradaDepoisDoComecoS), naoSaiuAntesDe: de });
+  if (naFila.some((x) => !x.caminho)) return null;
+  const prontoAqui = (x: PedidoComOCaminho) => {
+    const pronto = x.caminho && prontoNaBancada(x.caminho, doDia, b.kds);
+    return pronto?.onde === 'aqui' ? new Date(pronto.em) : null;
+  };
+  const olhados = naFila.filter((x) => { const t = prontoAqui(x); return t !== null && t >= de && t <= ate; }).map((x) => x.pedido);
+  const regra = treinoAutomatico(d, olhados);
+  if (regra.decisao !== 'sozinho' && regra.decisao !== 'auditoria') return { regra, semFila: false, bancada };
+  // a noite inteira só para o que passou: são poucos lanches por noite
+  const daNoite = await pedidosComCaminho(pool, lojaId, { entrouDe, entrouAte: emVolta(l.comecou, horasDaNoite * 3600) });
+  const daBancada = daNoite.filter((x) => prontoAqui(x) !== null).map((x) => x.pedido);
+  return { regra: semCoincidencia(d, regra, olhados, daBancada), semFila: false, bancada };
 }
 
 /**
@@ -274,6 +336,7 @@ export function detalheDaMarca(d: DecididoPeloFarol, problema: string | null = n
   return {
     em: d.em,
     regra: REGRA_DO_TREINO,
+    ...(d.bancada ? { bancada: d.bancada } : {}),
     ...(r.decisao === 'para_voce' ? { motivo: r.motivo, pares: r.pares, numeros: r.numeros, passo: r.passo } : {}),
     ...(r.decisao !== 'sem_ingrediente' && r.alvo ? { alvo: r.alvo } : {}),
     ...(c ? { coincidencia: { serveEm: comTresCasas(c.serveEm), olhados: c.olhados, chance: comTresCasas(c.chance) } } : {}),
@@ -308,13 +371,16 @@ export async function reverOsConfirmados(
       loja_id: string;
       gravacao: string;
       chave: string;
+      ponto_id: string | null;
       aberto_em: Date | null;
       fechou_em: Date | null;
       leitura: { etapas?: EtapaLida[]; pecas?: number | null } | null;
       produto: string | null;
       quadros: number;
     }>(
-      `select l.id, l.loja_id, g.chave as gravacao, l.chave, l.aberto_em, l.fechou_em, l.leitura, l.produto, q.n as quadros
+      // PB-9: o que foi confirmado antes de escolherem a bancada segue comparado com a loja inteira
+      `select l.id, l.loja_id, g.chave as gravacao, l.chave, case when l.pelo_farol_detalhe ? 'bancada' then g.ponto_id end as ponto_id,
+              l.aberto_em, l.fechou_em, l.leitura, l.produto, q.n as quadros
          from treino_lanche l
          join treino_gravacao g on g.id = l.gravacao_id
          join lateral (select count(*)::int as n from treino_quadro where lanche_id = l.id) q on q.n > 0
@@ -328,6 +394,7 @@ export async function reverOsConfirmados(
       depoisDe = l.id;
       try {
         const d = await decidirOLanche(pool, l.loja_id, {
+          pontoId: l.ponto_id,
           gravacao: l.gravacao,
           chave: l.chave,
           abertoEm: l.aberto_em ? l.aberto_em.toISOString() : null,
