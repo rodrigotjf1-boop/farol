@@ -25,9 +25,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { frase } from '@/componentes/formatos';
 import { AJUDA } from '@/componentes/ui/campo';
-import { ErroDaApi, cozinhaApi, type LancheParaConferir } from '@/lib/api';
+import { ErroDaApi, treinoApi, type LancheParaConferir } from '@/lib/api';
 
 import { comecos, conferiveis, type RespostasPorPasso } from './conferencia-por-passo';
+import { listaDaBancada, resultadoNaBancada } from './lista-da-bancada';
 import { filaValeParaOHorario, PedidosNoKds, textoDoAlvo, type KdsNaTela } from './pedidos-no-kds';
 import {
   corDoIngrediente,
@@ -77,7 +78,8 @@ export function useBancadaPintada({
   const passos = useMemo(() => (d && v ? passosLidos(d.etapas, porPasso, v) : []), [d, v, porPasso]);
   const vistos = useMemo(() => (v ? vistosDosPassos(passos, v) : []), [passos, v]);
 
-  // ── os pedidos abertos no KDS na hora em que o lanche começou ──
+  // ── os pedidos do lanche: os abertos no KDS quando ele começou e, com a escolha da bancada, os prontos aqui por volta
+  // do fim dele (PB-8, `GET /v1/lojas/:id/treino/lanches/:lancheId/pedidos`) ──
   const lancheId = ativa ? (d?.id ?? null) : null;
   const em = d ? (d.abertoEm ?? d.fechouEm) : null;
   const [kds, setKds] = useState<KdsNaTela>({ estado: 'carregando' });
@@ -90,8 +92,8 @@ export function useBancadaPintada({
     }
     let vivo = true;
     setKds({ estado: 'carregando' });
-    cozinhaApi
-      .abertos(lojaId, em)
+    treinoApi
+      .pedidosDoLanche(lojaId, lancheId)
       .then((r) => vivo && setKds({ estado: 'pronto', r }))
       .catch((e) => vivo && setKds({ estado: 'erro', mensagem: frase(e instanceof ErroDaApi ? e.message : 'não consegui falar com o servidor') }));
     return () => {
@@ -104,7 +106,13 @@ export function useBancadaPintada({
   useEffect(() => setEscolha(null), [lancheId, porPasso]);
 
   const fila = kds.estado === 'pronto' && filaValeParaOHorario(kds.r) ? kds.r : null;
-  const resultado = useMemo(() => (v && fila ? resultadoDoKds(v, fila.pedidos, vistos, escolha) : null), [v, fila, vistos, escolha]);
+  // com a escolha da bancada e algum pedido pronto aqui por volta do fim: o que bate se decide entre eles, o mais perto primeiro
+  const lista = useMemo(() => (fila ? listaDaBancada(fila) : null), [fila]);
+  const resultado = useMemo(
+    () => (v && fila ? (lista && lista.aqui.length ? resultadoNaBancada(v, lista, vistos, escolha) : resultadoDoKds(v, fila.pedidos, vistos, escolha)) : null),
+    [v, fila, lista, vistos, escolha],
+  );
+  const fechouAs = fila ? horaDe(fila.fechouEm) : null;
   const alvo = resultado?.alvo ?? null;
   const certo = useMemo(() => (d && v && alvo ? respostasDoCerto(d.etapas, porPasso, passos, alvo, v, paoLido) : null), [d, v, alvo, porPasso, passos, paoLido]);
   const semFila = kds.estado === 'pronto' && !fila;
@@ -234,6 +242,8 @@ export function useBancadaPintada({
     escolha,
     escolher: setEscolha,
     resultado,
+    lista,
+    fechouAs,
     semFila,
     alvo,
     certo,
@@ -277,6 +287,8 @@ export function ConferenciaPintada({ id, fuso, b }: { id: string; fuso: string; 
         em={b.em}
         kds={b.kds}
         resultado={b.resultado}
+        lista={b.lista}
+        fechouAs={b.fechouAs}
         escolha={b.escolha}
         vistos={b.vistos}
         v={b.v}

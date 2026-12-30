@@ -2179,6 +2179,19 @@ export const treinoApi = {
   ligarAutomatico: (lojaId: string, ligado: boolean) =>
     pedir<{ ligado: boolean }>(`/lojas/${lojaId}/treino/automatico`, { method: 'PUT', body: JSON.stringify({ ligado }) }),
 
+  /** Os pedidos desta bancada: a escolha de cada câmera e os KDS da loja (`contratos/pedidos-da-bancada.json`). */
+  bancada: (lojaId: string) => pedir<BancadaDoTreino>(`/lojas/${lojaId}/treino/bancada`),
+
+  /**
+   * A escolha INTEIRA de uma câmera (o KDS que não vai sai dela; vazia = comparar com todos os pedidos). `mudouEm` é o que a
+   * leitura trouxe: se alguém salvou depois, a API recusa com 409 `mudou_no_meio` e nada é gravado.
+   */
+  salvarBancada: (lojaId: string, pontoId: string, escolha: Array<Omit<KdsDaBancada, 'nome'>>, mudouEm: string | null) =>
+    pedir<{ camera: CameraDaBancada }>(`/lojas/${lojaId}/treino/bancada/${pontoId}`, { method: 'PUT', body: JSON.stringify({ escolha, mudouEm }) }),
+
+  /** A lista de quem confere um lanche: os abertos no começo e os prontos nesta bancada por volta do fim (PB-8). */
+  pedidosDoLanche: (lojaId: string, lancheId: string) => pedir<PedidosDoLanche>(`/lojas/${lojaId}/treino/lanches/${lancheId}/pedidos`),
+
   /** A gravação de treino nova (quem configura): `inicio` e `fim` com o fuso escrito, no relógio da loja. */
   criarGravacao: (lojaId: string, nova: { pontoId: string; de: 'gravador' | 'programada'; inicio: string; fim: string }) =>
     pedir<{ id: string; chave: string; situacao: GravacaoDeTreino['situacao'] }>(`/lojas/${lojaId}/treino/gravacoes`, {
@@ -2248,6 +2261,50 @@ export type LeituraDaCozinha = {
 };
 
 export type PedidosAbertosNoKds = { em: string; leitura: LeituraDaCozinha; pedidos: PedidoAbertoNoKds[] };
+
+// ───────────────────────── os pedidos desta bancada (migration 069) ─────────────────────────
+
+/** Com a tela do KDS dividida em pares e ímpares, os pedidos de que lado são desta bancada. */
+export type LadoDaBancada = 'todos' | 'par' | 'impar';
+
+/** Um KDS desta bancada: os dias (1 = segunda … 7 = domingo) e o lado. O nome é o que o Regem deu. */
+export type KdsDaBancada = { kdsId: string; nome: string; dias: number[]; lado: LadoDaBancada };
+
+/** A câmera com a escolha dela (`contratos/pedidos-da-bancada.json`). `mudouEm` nulo = ninguém escolheu ainda. */
+export type CameraDaBancada = {
+  pontoId: string;
+  nome: string;
+  canal: number | null;
+  /** Vazia = o Farol compara cada lanche com todos os pedidos da loja (PB-7). */
+  escolha: KdsDaBancada[];
+  mudouEm: string | null;
+  mudouPor: string | null;
+};
+
+/** Um KDS da loja, como a gaveta mostra: `ativo` falso = desligado no Regem (ou ele não o manda mais). */
+export type KdsDaLoja = { id: string; nome: string; ativo: boolean; naUltimaNoite: number; nosUltimosDias: number };
+
+export type BancadaDoTreino = {
+  /** Só a diretoria muda (PB-6). */
+  podeMudar: boolean;
+  /** Nulo = o Regem ainda não mandou a lista de KDS desta loja: não há o que escolher. */
+  kds: KdsDaLoja[] | null;
+  /** Algum pedido guardado já veio com o lado da tela dividida: o Regem da loja já manda. */
+  ladoChega: boolean;
+  cameras: CameraDaBancada[];
+  /** Os números da regra com a escolha (os que a API usa). */
+  regra: { prontoAntesS: number; prontoDepoisS: number; viradaDaNoiteH: number };
+};
+
+/** O pedido que ficou pronto nesta bancada (ou na de ao lado) por volta do fim do lanche: `segundos` < 0 = antes. */
+export type ProntoPerto = { pedido: PedidoAbertoNoKds; onde: 'aqui' | 'ao_lado'; segundos: number; lado: 'par' | 'impar' | null };
+
+/**
+ * A lista de quem confere um lanche (PB-8): os abertos no começo dele (a lista de sempre) e os prontos nesta bancada por
+ * volta do fim — o mais perto primeiro, os da bancada ao lado no fim. `prontos` nulo = a câmera sem escolha, ou o Regem
+ * não disse o caminho dos pedidos: a tela segue com a lista de sempre.
+ */
+export type PedidosDoLanche = PedidosAbertosNoKds & { fechouEm: string; prontos: ProntoPerto[] | null };
 
 export const cozinhaApi = {
   /**

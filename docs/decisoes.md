@@ -11908,3 +11908,46 @@ mesmo duas ou três unidades daquele lanche.
 contagem, quem vê e quem muda, duas pessoas salvando juntas, as pontas da janela, os dias, o lado, o delivery sem KDS, o Regem
 que não diz, a coincidência, a revisão e a lista —, mais 144 vizinhos, contra o Postgres real num banco descartável com as 69
 migrations. Vinte e quatro estragos de propósito: os testes reprovam os vinte e quatro.
+
+## 30/12/2026 · Os pedidos desta bancada: as telas (protótipo aprovado), e a regra vai ao ar junto delas (migration 069)
+
+O dono aprovou o protótipo em 30/12 ("o prototipo esta aprovado / continue"), com as recomendadas PB-1 a PB-9. As telas
+entram no mesmo PR da regra e da API da entrada de cima: sem escolha guardada, nada muda no treino.
+
+**O bloco "Pedidos desta bancada"** (Treinamento › Lanches, dentro do cartão "Treino automático", PB-1), uma vez por câmera e
+também com o treino desligado:
+- o Regem ainda não mandou a lista de KDS da loja: diz isso, e o botão fica apagado;
+- sem escolha: o aviso de que o Farol compara cada lanche com todos os pedidos da loja, e "Escolher os pedidos" (só a
+  diretoria; a gerência lê "Só a diretoria escolhe os pedidos desta bancada.", PB-6);
+- com escolha: o resumo por dias ("Segunda a quinta: Montagem e Montagem delivery", "Sexta a domingo: só Montagem", "Com a
+  tela dividida: só os ímpares"), quem escolheu e quando, e o aviso enquanto o Regem da loja não manda o lado da tela
+  dividida ("até lá, contam todos os pedidos do Montagem").
+- A regra escrita no cartão diz, com escolha, "dos pedidos desta bancada que ficam prontos no KDS de 30 segundos antes a 30
+  segundos depois de o lanche fechar".
+
+**A gaveta** (PB-2 a PB-5): cada KDS com a contagem da última noite ou dos 7 dias; o desligado e o que não teve pedido ficam
+recolhidos no fim, salvo se já estão marcados (o marcado e desligado leva o aviso). Para cada marcado, os dias (sete botões
+e "Todos os dias") e o lado (todos, pares ou ímpares, como grupo de rádio). "Como fica" escreve a escolha antes de salvar, e
+a ajuda da noite que passa da meia-noite (conta no dia em que começou, até as 6 h). Salvar só acende com mudança e com ao
+menos um dia em cada KDS marcado. **Quem mudou no meio** (409): a gaveta relê, mostra como está agora, avisa que nada foi
+salvo e mantém o que a pessoa fez; salvar de novo vale a dela. A gerência abre a gaveta só para ler ("Ver" e "Fechar").
+
+**A lista de quem confere** (PB-8): com escolha, "Pedidos prontos nesta bancada", do mais perto para o mais longe da hora em
+que o lanche fechou, com o tempo escrito ("pronto 8 s depois") e o selo no mais perto. O que bate se decide entre os prontos
+desta bancada, como na regra da nuvem; os outros (os da bancada ao lado, com o selo "par: da bancada ao lado", e os abertos
+no começo do lanche) ficam em "Ver os outros N pedidos", que abre sozinho quando nada daqui bate. Sem nenhum pronto aqui, a
+lista de sempre, com o aviso de que pode ser um pedido com mais lanches ou da bancada ao lado. A lógica da lista mora em
+`web/componentes/treino/lista-da-bancada.ts`, fora da `regra-da-bancada.ts`, que tem cópia conferida na API.
+
+**Divergências do protótipo:** sem o selo "novo" no cartão; "Ver os outros N pedidos" (o protótipo: "pedidos abertos", mas
+os outros também trazem a bancada ao lado); o texto do aviso de quem mudou no meio, que traz a escolha de agora dentro dele;
+a gerência abre a gaveta por "Ver".
+
+**A conferência de tela** (num banco descartável com as 69 migrations, a API e o console de verdade, Chrome sem janela): os
+quatro estados do bloco, a gaveta (marcar, dias, lado, sem dia, salvar, salvar sem mexer, quem mudou no meio), a gerência, a
+lista pela bancada e a sem nenhum pronto, em 320, 375, 768 e 1440 px, nos dois temas, sem rolagem de lado: 85 de 85. Ela
+achou dois defeitos antes do envio, já corrigidos: o KDS desligado que conta os pedidos sem KDS ia para os "em uso"; e a
+lista dos outros aparecia aberta com o botão dizendo "Ver" — o `hidden` perdia para o `flex` do Tailwind.
+
+**Depois do deploy:** quem escolhe na tela é o dono — Montagem balcão todos os dias, só os ímpares; Montagem delivery de
+segunda a quinta. O lado só chega com o Regem da loja na versão que grava o toque do KDS.
