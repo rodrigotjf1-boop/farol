@@ -55,9 +55,9 @@ describe('o manifesto da porta das fichas (Padrão DMS §13)', () => {
     assert.equal(readFileSync(ARQUIVO, 'utf8').replace(/\r\n/g, '\n'), textoDoManifesto());
   });
 
-  it('as duas rotas da porta, o envio por substituição e os limites tirados das constantes da própria porta', () => {
+  it('as rotas da porta, o envio por substituição e os limites tirados das constantes da própria porta', () => {
     const m = manifesto();
-    assert.deepEqual(Object.keys(m.paths), ['/v1/integracao/fichas']);
+    assert.deepEqual(Object.keys(m.paths), ['/v1/integracao/fichas', '/v1/integracao/recortes', '/v1/integracao/recortes/{id}', '/v1/integracao/cameras']);
     const { put, get } = m.paths['/v1/integracao/fichas'];
     assert.equal(put['x-dms-escrita'], 'substituicao');
     assert.equal(put['x-dms-permissao'], null);
@@ -73,20 +73,48 @@ describe('o manifesto da porta das fichas (Padrão DMS §13)', () => {
     assert.match(put.summary, /somente_validar=true/);
   });
 
-  it('a credencial é só o acesso próprio; sem permissões nomeadas, ferramentas nem avisos', () => {
+  it('a credencial das fichas é o acesso próprio, e só as rotas do recorte pedem a da distribuição', () => {
     const m = manifesto();
     assert.deepEqual(m.security, [{ acessoProprio: [] }]);
-    assert.deepEqual(Object.keys(m.components.securitySchemes), ['acessoProprio']);
-    assert.deepEqual(m['x-dms-permissoes'], {});
+    assert.deepEqual(Object.keys(m.components.securitySchemes), ['acessoProprio', 'credencialDaDistribuicao']);
+    for (const [caminho, operacoes] of Object.entries(m.paths as Record<string, Record<string, { security?: unknown; 'x-dms-permissao': string | null }>>)) {
+      for (const o of Object.values(operacoes)) {
+        if (caminho === '/v1/integracao/fichas') {
+          assert.equal(o.security, undefined, 'as fichas seguem com a credencial do topo');
+          assert.equal(o['x-dms-permissao'], null);
+        } else {
+          assert.deepEqual(o.security, [{ credencialDaDistribuicao: [] }], caminho);
+          assert.match(String(o['x-dms-permissao']), /^(recortes|cameras)\.ler$/);
+        }
+      }
+    }
+    assert.deepEqual(Object.keys(m['x-dms-permissoes']), ['recortes.ler', 'cameras.ler']);
+    for (const p of Object.values(m['x-dms-permissoes'] as Record<string, { classes: string[] }>)) assert.deepEqual(p.classes, ['dms'], 'nunca parceiro');
     assert.deepEqual(m['x-dms-ferramentas'], []);
     assert.deepEqual(m['x-dms-avisos'], []);
     assert.equal('x-dms-mcp' in m, false);
   });
 
+  it('os exemplos do recorte têm as mesmas chaves do contrato entre os produtos', () => {
+    const chaves = (v: unknown): unknown =>
+      Array.isArray(v) ? (v.length ? [chaves(v[0])] : []) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, chaves(x)])) : typeof v;
+    const contrato = JSON.parse(readFileSync(new URL('../../contratos/recorte-do-caixa.json', import.meta.url), 'utf8')).porta;
+    const m = manifesto();
+    const exemplo = (o: { responses: Record<string, { content: Record<string, { example: unknown }> }> }, status: string) => o.responses[status]!.content['application/json']!.example;
+    const pedir = m.paths['/v1/integracao/recortes'].post;
+    assert.deepEqual(pedir.requestBody.content['application/json'].example, contrato.pedir.corpo);
+    assert.deepEqual(exemplo(pedir, '202'), contrato.respostas.pedido);
+    const um = m.paths['/v1/integracao/recortes/{id}'];
+    assert.deepEqual(chaves(exemplo(um.get, '200')), chaves(contrato.respostas.pronto));
+    assert.deepEqual(exemplo(um.delete, '200'), contrato.respostas.apagado);
+    const cameras = exemplo(m.paths['/v1/integracao/cameras'].get, '200') as { cameras: unknown[] };
+    assert.deepEqual(chaves(cameras.cameras[0]), chaves(contrato.respostas.cameras.cameras[0]));
+  });
+
   it('o produto, a versão do contrato, a da cópia do pacote e o endereço público', () => {
     const m = manifesto();
     assert.equal(m.info['x-dms-produto'], 'farol');
-    assert.equal(m.info.version, '1.0.0');
+    assert.equal(m.info.version, '1.1.0');
     assert.equal(m.info['x-dms-pacote'], VERSAO_PACOTE);
     assert.deepEqual(m.servers, [{ url: 'https://api.monitorfarol.com.br' }]);
   });

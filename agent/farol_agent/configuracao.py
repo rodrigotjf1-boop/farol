@@ -26,6 +26,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -612,6 +613,9 @@ class Sincronizador:
         self.versao_app = versao_app
         self.config: ConfigDaLoja | None = None
         self.ultimo_erro: str | None = None
+        # Quanto este computador está ADIANTADO da hora do servidor. Nulo = ainda não se sabe: quem mede relógio
+        # responde "não sei", nunca zero.
+        self.adiantado_do_servidor: timedelta | None = None
         self.carregar_do_disco()
 
     def carregar_do_disco(self) -> ConfigDaLoja | None:
@@ -642,6 +646,7 @@ class Sincronizador:
         """
         from farol_agent.nuvem import SABE, ErroDaNuvem
 
+        antes = datetime.now(timezone.utc)
         try:
             resposta = self.cliente.heartbeat(self.versao_app)
         except ErroDaNuvem as e:
@@ -654,6 +659,7 @@ class Sincronizador:
             return []
 
         self.ultimo_erro = None
+        self._conferir_a_hora(antes, datetime.now(timezone.utc), resposta.get("agora"))
         remota = resposta.get("configVersao")
         local = self.config.versao if self.config else None
         if remota is not None and remota != local:
@@ -675,6 +681,22 @@ class Sincronizador:
         if comandos:
             _log.info("%d comando(s) para atender", len(comandos))
         return comandos
+
+    def _conferir_a_hora(self, antes: datetime, depois: datetime, do_servidor: Any) -> None:
+        """A hora do servidor veio na batida: guarda quanto este computador está adiantado dela.
+
+        Compara com o MEIO da ida e volta. Batida que demorou não serve de medida (a hora pode ser de qualquer ponto
+        do caminho): fica a anterior.
+        """
+        if (depois - antes).total_seconds() > 4:
+            return
+        try:
+            certa = datetime.fromisoformat(str(do_servidor).replace("Z", "+00:00"))
+        except ValueError:
+            return
+        if certa.tzinfo is None:
+            return
+        self.adiantado_do_servidor = antes + (depois - antes) / 2 - certa
 
     def puxar(self) -> ConfigDaLoja | None:
         """Busca a configuração e grava. Converte ANTES de gravar.

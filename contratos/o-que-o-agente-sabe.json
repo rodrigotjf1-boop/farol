@@ -6,9 +6,10 @@
     "bancada": "o quadro de bancada: a imagem espera as mãos saírem",
     "fichas": "a base de fichas da loja: o agente baixa a cópia e a guarda",
     "treino": "a gravação de treino: o agente busca no gravador, lê a bancada e manda os lanches para a conferência",
-    "planta": "a planta viva com o rastreio firme: os móveis da planta, a altura e a área calibrada de cada câmera, e as pessoas ao vivo"
+    "planta": "a planta viva com o rastreio firme: os móveis da planta, a altura e a área calibrada de cada câmera, e as pessoas ao vivo",
+    "recorte": "o recorte do caixa: uma imagem da área marcada, numa hora, com os rostos apagados na loja"
   },
   "mudamOQueDesce": ["estados", "estudo"],
-  "pedido": "/v1/agentes/configuracao?sabe=estados,estudo,bancada,fichas,treino,planta",
-  "guardado": ["bancada", "estados", "estudo", "fichas", "planta", "treino"]
+  "pedido": "/v1/agentes/configuracao?sabe=estados,estudo,bancada,fichas,treino,planta,recorte",
+  "guardado": ["bancada", "estados", "estudo", "fichas", "planta", "recorte", "treino"]
 }

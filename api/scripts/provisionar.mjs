@@ -13,7 +13,7 @@
 //   npm run provisionar -- conta-ia <lojaId> <provedor>|tirar
 //   npm run provisionar -- balcao   <lojaId> [ligar|desligar]
 //   npm run provisionar -- teto     <lojaId> <reais por dia>
-//   npm run provisionar -- transporte <nome> <tipos separados por vírgula>
+//   npm run provisionar -- transporte <nome> <tipos separados por vírgula>     (o do recorte do caixa: só "recorte")
 //   npm run provisionar -- transportes
 //   npm run provisionar -- transporte-revogar <transporteId>
 //

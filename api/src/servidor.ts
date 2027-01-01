@@ -16,6 +16,7 @@ import { voltaDaLeitura, type MemoriaDaRotina } from './leitura.js';
 import { migrarNaSubida } from './migracao.js';
 import { configDoRegem } from './regem.js';
 import { apagarRecortesVencidos } from './rotas/marcar.js';
+import { apagarRecortesDoCaixaVencidos } from './rotas/recorte.js';
 import { apagarQuadrosVencidos } from './rotas/treino.js';
 import { reverOsConfirmados, tirarOsQueEsperamDemais } from './treino-automatico.js';
 
@@ -196,6 +197,7 @@ const INTERVALO_DOS_QUADROS_MS = 3600_000;
 let avisouQuadrosSemTabela = false;
 let avisouRecortesSemTabela = false;
 let avisouPedidosSemTabela = false;
+let avisouCaixaSemTabela = false;
 let avisouTreinoSemColuna = false;
 const quadros = setInterval(() => {
   if (porta.recusando) return;
@@ -229,6 +231,22 @@ const quadros = setInterval(() => {
         return;
       }
       app.log.error(e, 'a limpeza dos recortes para marcar falhou');
+    });
+  // o recorte do caixa (migration 070): a imagem que o Regem não mandou apagar sai em 24 horas; a linha, em 7 dias
+  void apagarRecortesDoCaixaVencidos(pool)
+    .then((n) => {
+      avisouCaixaSemTabela = false;
+      if (n.imagens > 0) app.log.info(n, 'recortes do caixa vencidos APAGADOS (24 horas)');
+    })
+    .catch((e) => {
+      if ((e as { code?: string }).code === '42P01') {
+        if (!avisouCaixaSemTabela) {
+          avisouCaixaSemTabela = true;
+          app.log.warn('a limpeza dos recortes do caixa está parada: falta a migration 070');
+        }
+        return;
+      }
+      app.log.error(e, 'a limpeza dos recortes do caixa falhou');
     });
   // a fila da cozinha guardada (migration 065): o pedido sai 30 dias depois de entrar (BA-8)
   void apagarPedidosVencidos(pool)

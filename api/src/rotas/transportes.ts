@@ -26,8 +26,11 @@ import type pg from 'pg';
 
 import { ErroDeAuth, exigirAdmin, gerarTokenDeTransporte, hashDoToken } from '../auth.js';
 import { acharCampoProibido } from './lojas.js';
+import { TIPO_RECORTE } from './recorte.js';
 
 export const TIPOS_DE_DESTINO = ['whatsapp', 'email', 'kds', 'webhook'] as const;
+/** Não é destino de alerta: é o token de quem pede o recorte do caixa (`recorte.ts`, migration 070). Vai sozinho. */
+const TIPOS_DO_TOKEN = [...TIPOS_DE_DESTINO, TIPO_RECORTE] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Resposta = { status: (n: number) => { send: (o: unknown) => unknown } };
@@ -68,10 +71,17 @@ export function rotasDeTransportes(app: FastifyInstance, pool: pg.Pool): void {
       return resposta.status(422).send({ erro: 'validacao', mensagem: 'nome: de 1 a 60 caracteres (ex.: n8n, regem)' });
     }
     const tipos = Array.isArray(corpo.tipos) ? [...new Set(corpo.tipos)] : [];
-    if (tipos.length === 0 || !tipos.every((x) => (TIPOS_DE_DESTINO as readonly unknown[]).includes(x))) {
+    if (tipos.length === 0 || !tipos.every((x) => (TIPOS_DO_TOKEN as readonly unknown[]).includes(x))) {
       return resposta.status(422).send({
         erro: 'validacao',
-        mensagem: `tipos: pelo menos um de ${TIPOS_DE_DESTINO.join(', ')} — o que este transporte entrega`,
+        mensagem: `tipos: pelo menos um de ${TIPOS_DE_DESTINO.join(', ')} — o que este transporte entrega — ou só ${TIPO_RECORTE}, para pedir o recorte do caixa`,
+      });
+    }
+    // Quem entrega alerta não precisa ver o balcão, e quem pede o recorte não entrega alerta: um token para cada coisa.
+    if (tipos.includes(TIPO_RECORTE) && tipos.length > 1) {
+      return resposta.status(422).send({
+        erro: 'validacao',
+        mensagem: `${TIPO_RECORTE} vai sozinho: emita outro transporte para entregar alertas`,
       });
     }
 

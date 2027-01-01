@@ -35,6 +35,7 @@ import { sqlFamilia } from '../familia.js';
 import { exigirConfigurar, peloMenos } from '../rbac.js';
 import { validarPoligono } from '../poligono.js';
 import { registrarDescricao } from './inventario.js';
+import { registrarRecorte } from './recorte.js';
 import { sessaoDe } from './sessao.js';
 
 // 1280 px de largura basta de sobra para desenhar um retângulo, e segura
@@ -688,6 +689,14 @@ export function rotasDePreview(app: FastifyInstance, pool: pg.Pool): void {
       // Reenvio por retentativa do agente. Não é erro: responder 409
       // faria o agente tratar como falha e tentar de novo para sempre.
       return { ok: true, jaConcluido: true };
+    }
+
+    // O recorte do caixa não é o quadro do canal: a imagem vai para quem
+    // pediu, e nunca para o ponto nem para o comando (`recorte.ts`).
+    if (c.rows[0].tipo === 'recortar_caixa') {
+      if (corpo.erro) req.log.warn({ comandoId: id, erro: String(corpo.erro).slice(0, 300) }, 'a loja não conseguiu tirar o recorte do caixa');
+      const r = await registrarRecorte(pool, id, quem.lojaId, corpo.erro ? { motivo: 'falhou' } : req.body);
+      return resposta.status(r.status).send(r.corpo);
     }
 
     // Falha também responde. Comando que fracassa em silêncio deixa a
