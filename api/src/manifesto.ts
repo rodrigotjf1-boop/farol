@@ -27,7 +27,7 @@ import { LIMITE_DE_LEITURAS_DA_EMPRESA_POR_MINUTO, LIMITE_DE_LEITURAS_POR_MINUTO
 export const BASE_DO_MANIFESTO = 'https://api.monitorfarol.com.br';
 
 /** A versão do contrato da porta (Padrão §12). */
-export const VERSAO_DO_CONTRATO = '1.1.0';
+export const VERSAO_DO_CONTRATO = '1.2.0';
 
 const FICHAS = '/v1/integracao/fichas';
 const RECORTES = '/v1/integracao/recortes';
@@ -115,6 +115,7 @@ const CAMERAS_DA_LOJA = {
       sem_imagem_desde: null,
       quedas: [],
       relogio: { adiantado_s: 420, medido_em: '2026-12-27T12:00:08.000Z' },
+      gravacao: { mais_antiga: '2026-12-26T18:10:00.000Z', medida_em: '2026-12-27T09:00:12.000Z' },
     },
   ],
 };
@@ -212,7 +213,8 @@ export function manifestoDaPorta(): ManifestoDms {
         caminho: CAMERAS,
         resumo:
           'Como está cada câmera da loja (com loja_regem_id na consulta): com ou sem imagem, desde quando, as quedas dos 7 ' +
-          'dias e o relógio do gravador. Sem imagem nenhuma. "nao_sei" quando ninguém olhou a câmera.',
+          'dias, o relógio do gravador e a gravação mais antiga que ele ainda tem. Sem imagem nenhuma. "nao_sei" quando ' +
+          'ninguém olhou a câmera; gravacao nula quando o programa da loja ainda não mediu.',
         permissao: 'cameras.ler',
         limite: LEITURAS_DO_RECORTE,
         exemploResposta: CAMERAS_DA_LOJA,

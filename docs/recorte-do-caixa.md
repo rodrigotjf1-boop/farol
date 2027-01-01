@@ -42,6 +42,19 @@ dois detectores são os que o programa já usa (`pipeline/recorte.py`, `juizes/d
 quedas dos últimos 7 dias e o relógio do gravador com a data da medida (o programa mede a cada 6 horas e conta em
 `POST /v1/agentes/relogios`). O histórico da imagem é por hora: a queda tem a precisão da hora cheia.
 
+**Até onde vai a gravação** (migration 071, contrato 1.2.0): uma vez por dia, uma câmera por volta do laço, o programa
+pergunta ao gravador qual é a gravação mais antiga que ele ainda tem, e a resposta vai no mesmo envio do relógio, já na hora
+certa. Em `gravacao`:
+
+- nula: ninguém mediu ainda (o programa de antes, o gravador que não respondeu ou que não entende a busca);
+- `mais_antiga` com `medida_em`: o que o gravador guarda é a distância entre as duas. É com ela que se diz até quando a hora
+  de um caso ainda está lá, e não com a data da gravação mais antiga sozinha, que anda todo dia;
+- `mais_antiga` nula com `medida_em`: o gravador respondeu que não tem gravação nenhuma daquela câmera.
+
+A busca é a da especificação da fabricante (`mediaFileFind.cgi`), medida no gravador da loja de teste em 08/10/2026 (de 0,3 a
+2,3 s; 15,4 horas guardadas). A especificação não diz em que ordem os arquivos voltam: fora de ordem, o programa lê até o
+fim, e o que ele não entende fica sem medida.
+
 Canal cujo nome ou setor fala em banheiro, vestiário, provador ou dormitório não entra, nem na lista nem no recorte.
 
 ## A credencial
@@ -65,8 +78,8 @@ quatro rotas daqui.
 ## Os limites
 
 60 recortes novos por hora por empresa; 120 leituras por minuto por empresa; imagem de até 960 px no lado maior e 1,5 MB.
-O gravador guarda o que couber no disco dele (na loja de teste, perto de 18 horas): o recorte pedido depois disso volta com
-`hora_apagada`.
+O gravador guarda o que couber no disco dele (na loja de teste, entre 15 e 18 horas): o recorte pedido depois disso volta com
+`hora_apagada`. Quanto ele guarda de verdade está em `gravacao`, na leitura das câmeras.
 
 ## Os testes
 

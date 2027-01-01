@@ -11973,3 +11973,16 @@ pela foto", protótipo aprovado no Regem). O desenho inteiro está em `docs/reco
 
 Nenhuma rota de antes mudou (comparador de manifestos: aditiva). Falta medir numa câmera de verdade, com o dono: o recorte
 saiu só de vídeo desenhado.
+
+## 01/01/2027 · Até onde vai a gravação de cada câmera (migration 071; contrato 1.2.0)
+
+O Regem diz ao presidente até quando a hora de um caso ainda está no gravador, e usava os dias que a loja informou. O disco
+guarda bem menos do que se pensa: na loja de teste, 15,4 horas (medido em 08/10/2026).
+
+- **Quem sabe é o gravador, e ele é perguntado uma vez por dia**, uma câmera por volta do laço, pela busca da especificação
+  da fabricante. O gravador que não entende a busca fica sem medida, e a tela do Regem segue com o que a loja informou.
+- **Três respostas, e não duas:** nunca se mediu, mediu e é esta, mediu e não há nenhuma. "Não sei" não vira "não há".
+- **A ordem dos arquivos não está na especificação.** Só a página que veio do mais antigo para o mais novo dispensa as
+  outras; fora disso, lê até o fim, com teto de páginas, e passar do teto é "não sei".
+- **Vai no envio do relógio que já existia**, com um campo a mais: o programa de antes segue valendo com a API nova, e o novo
+  com a API de antes.

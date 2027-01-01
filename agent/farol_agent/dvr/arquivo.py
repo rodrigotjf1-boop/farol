@@ -55,6 +55,7 @@ import hashlib
 import http.client
 import logging
 import math
+import re
 import secrets
 import socket
 import threading
@@ -85,6 +86,12 @@ IDADE_DO_RELOGIO = 300.0
 # gravador: três minutos. (O único gravador medido até hoje levou de 1 min e
 # 20 s a 2 min e 15 s para entregar um bloco inteiro; a cautela fica acima.)
 ATRASO_DE_CAUTELA = 180.0
+# A busca do que há gravado: até onde se olha para trás, quantos arquivos por página (o máximo da especificação da
+# fabricante) e quantas páginas, no gravador que não devolve em ordem.
+JANELA_DA_BUSCA = timedelta(days=400)
+POR_PAGINA_DA_BUSCA = 100
+PAGINAS_DA_BUSCA = 40
+TETO_DA_PAGINA = 512 * 1024
 
 _PEDACO = 65536
 _HORA = "%Y-%m-%d %H:%M:%S"
@@ -239,6 +246,29 @@ def pedido_que_cobre(de: datetime, ate: datetime, bloco_s: int | None, desvio_s:
         comeco=comeco, fim=ultimo + timedelta(seconds=1), cobre_ate=ultimo + timedelta(seconds=bloco_s),
         blocos=int((ultimo - comeco).total_seconds()) // bloco_s + 1,
     )
+
+
+# ───────────────────────── o que há gravado ─────────────────────────
+
+_BUSCA = "/cgi-bin/mediaFileFind.cgi"
+# A especificação escreve "items[0]. StartTime =2011-1-1 12:00:00", com espaço; o aparelho, sem. Valem os dois.
+_ACHADOS = re.compile(r"^\s*found\s*=\s*(\d+)\s*$", re.MULTILINE)
+_COMECO_DO_ARQUIVO = re.compile(r"^\s*items\[\d+\]\.\s*StartTime\s*=\s*(.+?)\s*$", re.MULTILINE)
+_NUMERO_DA_BUSCA = re.compile(r"^\s*result\s*=\s*(\d+)\s*$", re.MULTILINE)
+
+
+def comecos_da_pagina(texto: str) -> list[datetime]:
+    """Quando começa cada arquivo de uma página da busca, na ordem em que vieram. Lista vazia = acabou.
+
+    `ValueError` quando a página não está no formato esperado: "não entendi" não pode virar "não há gravação".
+    """
+    achados = _ACHADOS.search(texto)
+    if achados is None:
+        raise ValueError("a página da busca não diz quantos arquivos achou")
+    comecos = [datetime.strptime(c, _HORA) for c in _COMECO_DO_ARQUIVO.findall(texto)]
+    if len(comecos) != int(achados.group(1)):
+        raise ValueError(f"a página diz {achados.group(1)} arquivos e traz a hora de {len(comecos)}")
+    return comecos
 
 
 # ───────────────────────── o desafio de senha ─────────────────────────
@@ -464,6 +494,68 @@ class ClienteDeArquivo:
         assert isinstance(diferenca, timedelta)
         self._porta.relogio = (self._agora(), diferenca)
         return diferenca
+
+    # ────────────────────────── o que há gravado ──────────────────────────
+
+    def _texto(self, caminho: str) -> str:
+        texto = self._pedir(caminho, lambda r, _saiu: r.read(TETO_DA_PAGINA).decode("utf-8", "replace"))
+        assert isinstance(texto, str)
+        return texto
+
+    def gravacao_mais_antiga(self, canal: int) -> datetime | None:
+        """Quando começa a gravação mais antiga que o gravador ainda tem do canal, no relógio DELE. `None` = nenhuma.
+
+        É a busca da especificação da fabricante (`mediaFileFind.cgi`: criar, procurar, ler, fechar), medida no
+        gravador da loja de teste em 08/10/2026: de 0,3 a 2,3 s, arquivos de 30 minutos. A especificação não diz em
+        que ORDEM os arquivos voltam. Por isso a primeira página só basta quando veio do mais antigo para o mais
+        novo; fora disso, lê até o fim, e o gravador que tem arquivos demais é erro, nunca um palpite.
+        """
+        if canal < 1:
+            raise ValueError("canal começa em 1, como na tela do gravador")
+        agora = self._hora_do_computador() + self.relogio()
+        de, ate = agora - JANELA_DA_BUSCA, agora + timedelta(days=1)
+        numero = _NUMERO_DA_BUSCA.search(self._texto(f"{_BUSCA}?action=factory.create"))
+        if numero is None:
+            raise ErroDoGravador(f"o gravador {self.host} não abriu a busca do que há gravado")
+        busca = numero.group(1)
+        try:
+            resposta = self._texto(
+                f"{_BUSCA}?action=findFile&object={busca}&condition.Channel={canal}"
+                f"&condition.StartTime={de:%Y-%m-%d}%20{de:%H:%M:%S}&condition.EndTime={ate:%Y-%m-%d}%20{ate:%H:%M:%S}"
+                "&condition.Types[0]=dav",
+            )
+            if resposta.strip().lower() not in ("ok", "true"):
+                raise ErroDoGravador(f"o gravador {self.host} não aceitou a busca do que há gravado")
+            antiga = self._a_mais_antiga(busca)
+        finally:
+            self._fechar_a_busca(busca)
+        if antiga is not None and antiga > agora + timedelta(minutes=5):
+            raise ErroDoGravador(f"o gravador {self.host} diz que a gravação mais antiga começa no futuro")
+        return antiga
+
+    def _a_mais_antiga(self, busca: str) -> datetime | None:
+        antiga: datetime | None = None
+        for pagina in range(PAGINAS_DA_BUSCA):
+            try:
+                comecos = comecos_da_pagina(
+                    self._texto(f"{_BUSCA}?action=findNextFile&object={busca}&count={POR_PAGINA_DA_BUSCA}"),
+                )
+            except ValueError as e:
+                raise ErroDoGravador(f"o gravador {self.host} respondeu a busca fora do formato esperado: {e}") from e
+            if not comecos:
+                return antiga
+            antiga = min(comecos) if antiga is None else min(antiga, *comecos)
+            if pagina == 0 and comecos[0] < comecos[-1] and comecos == sorted(comecos):
+                return antiga
+        raise ErroDoGravador(f"o gravador {self.host} tem arquivos demais para dizer qual é o mais antigo")
+
+    def _fechar_a_busca(self, busca: str) -> None:
+        """Devolve a busca ao gravador. Não conseguir fechar não estraga a resposta que já veio."""
+        try:
+            for acao in ("close", "destroy"):
+                self._texto(f"{_BUSCA}?action={acao}&object={busca}")
+        except ErroDoGravador as e:
+            _log.info("não fechei a busca no gravador %s: %s", self.host, e)
 
     # ────────────────────────── o trecho ──────────────────────────
 

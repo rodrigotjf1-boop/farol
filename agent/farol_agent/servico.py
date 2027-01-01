@@ -273,10 +273,12 @@ def laco(
     voltas: int | None = None,
     auditoria=None,
     relogios=None,
+    gravacoes=None,
 ) -> None:
     """Roda até pararem. `voltas` existe para o teste não rodar para sempre.
 
-    `relogios` (um `MedidorDeRelogios`) confere a hora dos gravadores de tempos em tempos; ele mesmo sabe quando."""
+    `relogios` (um `MedidorDeRelogios`) confere a hora dos gravadores de tempos em tempos, e `gravacoes` (um
+    `MedidorDeGravacoes`), até onde vai a gravação de cada câmera; eles mesmos sabem quando."""
     n = 0
     while voltas is None or n < voltas:
         try:
@@ -285,12 +287,14 @@ def laco(
             # Último anteparo. Chegar aqui é defeito, mas um defeito não
             # pode deixar a loja sem auditoria até alguém reiniciar.
             _log.exception("erro inesperado no laço; seguindo")
-        if relogios is not None:
+        for medidor, o_que in ((relogios, "o relógio dos gravadores"), (gravacoes, "a gravação mais antiga")):
+            if medidor is None:
+                continue
             try:
-                relogios.volta()
+                medidor.volta()
             except Exception as e:  # noqa: BLE001
                 # A nuvem de antes do recorte responde 404, e a rede cai: a batida segue igual.
-                _log.info("não contei o relógio dos gravadores: %s", e)
+                _log.info("não contei %s: %s", o_que, e)
         n += 1
         if voltas is None or n < voltas:
             time.sleep(intervalo)

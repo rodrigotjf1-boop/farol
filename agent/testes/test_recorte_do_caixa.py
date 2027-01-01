@@ -30,6 +30,7 @@ from farol_agent.configuracao import Sincronizador
 from farol_agent.dvr.arquivo import (
     ClienteDeArquivo, GravadorOcupado, PedidoRecusado, PerfilDeArquivo, SemGravacao, Trecho, pedido_que_cobre,
 )
+from farol_agent.dvr.dahua import ErroDoGravador
 from farol_agent.nuvem import SABE, ErroDaNuvem
 from farol_agent.pipeline import recorte
 
@@ -118,6 +119,14 @@ class Gravador:
         if self.erro_do_relogio:
             raise self.erro_do_relogio
         return self.adiantado
+
+    mais_antiga: datetime | None | Exception = None
+
+    def gravacao_mais_antiga(self, canal):
+        self.canais = [*getattr(self, "canais", []), canal]
+        if isinstance(self.mais_antiga, Exception):
+            raise self.mais_antiga
+        return self.mais_antiga
 
     def baixar(self, canal, de, ate, destino):
         self.pedidos.append((canal, de, ate))
@@ -418,6 +427,77 @@ def test_gravador_fora_ou_hora_desconhecida_nao_vira_zero(tmp_path):
     assert m.volta() == 0                                  # só tenta de novo em meia hora
     hora[0] = rc.DE_NOVO_S + 1
     assert m.volta() == 1
+
+
+def _duas_cameras():
+    """Duas câmeras no mesmo gravador e uma noutro."""
+    r = _config()
+    primeira = r["pontos"][0]
+    r["pontos"] = [primeira, {**primeira, "id": "p2", "canal": 5, "zonas": []}, {**primeira, "id": "p3", "canal": 1, "host": "192.0.2.9", "zonas": []}]
+    return r
+
+
+def test_uma_camera_por_volta_e_uma_vez_por_dia_na_hora_certa(tmp_path):
+    nuvem, hora = NuvemDosRelogios(), [0.0]
+    s = _sincronizador(tmp_path, _duas_cameras(), do_computador=timedelta(seconds=-20))
+    g = Gravador(adiantado=timedelta(seconds=440))         # contra o computador; contra a hora certa, 420
+    g.mais_antiga = HORA.astimezone().replace(tzinfo=None) - timedelta(hours=15) + timedelta(seconds=420)
+    m = rc.MedidorDeGravacoes(s, nuvem, gravador_de=lambda p, c: g, relogio=lambda: hora[0])
+
+    for canais in ([2], [2, 5], [2, 5, 1]):
+        assert m.volta() is True and g.canais == canais
+    esperada = (HORA - timedelta(hours=15)).astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    assert [c["relogios"] for c in nuvem.corpos] == [
+        [{"pontoId": p, "adiantadoS": 420, "gravacaoMaisAntiga": esperada}] for p in ("p1", "p2", "p3")
+    ]
+    assert set(nuvem.corpos[0]["relogios"][0]) == set(CONTRATO["relogios"]["corpoComAGravacao"]["relogios"][0])
+    hora[0] = rc.INTERVALO_DAS_GRAVACOES_S - 1
+    assert m.volta() is False and len(nuvem.corpos) == 3
+    hora[0] += 2
+    g.mais_antiga = None
+    assert m.volta() is True and nuvem.corpos[-1]["relogios"][0]["gravacaoMaisAntiga"] is None   # "não há" é resposta
+
+
+def test_o_gravador_que_nao_entende_a_busca_fica_para_depois_e_nao_vira_resposta(tmp_path):
+    nuvem, hora = NuvemDosRelogios(), [0.0]
+    s = _sincronizador(tmp_path, _duas_cameras(), do_computador=None)
+    ruim, bom = Gravador(), Gravador()
+    ruim.mais_antiga, bom.mais_antiga = ErroDoGravador("o gravador não conhece /cgi-bin/mediaFileFind.cgi"), datetime(2026, 12, 1)
+    m = rc.MedidorDeGravacoes(s, nuvem, gravador_de=lambda p, c: bom if p.host == "192.0.2.9" else ruim, relogio=lambda: hora[0])
+
+    assert m.volta() is False                              # não sabe a hora do computador: nem pergunta
+    s.adiantado_do_servidor = timedelta(0)
+    assert m.volta() is False and ruim.canais == [2]       # a outra câmera do mesmo gravador nem é perguntada
+    assert m.volta() is True and [c["relogios"][0]["pontoId"] for c in nuvem.corpos] == ["p3"]
+    assert m.volta() is False
+    hora[0] = rc.INTERVALO_DOS_RELOGIOS_S + 1              # tenta de novo em seis horas, sem esperar o dia
+    ruim.mais_antiga = datetime(2026, 12, 1)
+    assert m.volta() is True and ruim.canais == [2, 2]
+
+
+def test_a_nuvem_fora_nao_perde_o_dia_da_camera(tmp_path):
+    nuvem, s, hora = NuvemDosRelogios(), _sincronizador(tmp_path, _duas_cameras()), [0.0]
+    g = Gravador()
+    m = rc.MedidorDeGravacoes(s, nuvem, gravador_de=lambda p, c: g, relogio=lambda: hora[0])
+    nuvem.erro = ErroDaNuvem("502 em /v1/agentes/relogios", status=502)
+    with pytest.raises(ErroDaNuvem):
+        m.volta()
+    nuvem.erro = None
+    assert m.volta() is False
+    hora[0] = rc.DE_NOVO_S + 1
+    assert m.volta() is True and nuvem.corpos[0]["relogios"][0]["pontoId"] == "p1"
+
+
+def test_o_laco_chama_os_dois_medidores_e_um_nao_derruba_o_outro(tmp_path):
+    s, nuvem = _sincronizador(tmp_path), NuvemDosRelogios()
+
+    class Quebrado:
+        def volta(self):
+            raise RuntimeError("defeito")
+
+    m = rc.MedidorDeGravacoes(s, nuvem, gravador_de=lambda p, c: Gravador())
+    servico.laco(s, s.cliente, intervalo=0, voltas=1, relogios=Quebrado(), gravacoes=m)
+    assert len(nuvem.corpos) == 1
 
 
 def test_a_nuvem_que_nao_conhece_os_relogios_nao_derruba_o_laco(tmp_path):
