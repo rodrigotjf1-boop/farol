@@ -114,7 +114,7 @@ describe('o manifesto da porta das fichas (Padrão DMS §13)', () => {
   it('o produto, a versão do contrato, a da cópia do pacote e o endereço público', () => {
     const m = manifesto();
     assert.equal(m.info['x-dms-produto'], 'farol');
-    assert.equal(m.info.version, '1.1.0');
+    assert.equal(m.info.version, '1.2.0');
     assert.equal(m.info['x-dms-pacote'], VERSAO_PACOTE);
     assert.deepEqual(m.servers, [{ url: 'https://api.monitorfarol.com.br' }]);
   });

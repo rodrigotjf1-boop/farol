@@ -187,7 +187,8 @@ class ClienteNuvem:
         return self._pedir("POST", "/v1/agentes/treino/recortes", corpo)
 
     def relogios_dos_gravadores(self, corpo: dict[str, Any]) -> dict[str, Any]:
-        """Conta quanto cada gravador está adiantado da hora certa: `{relogios: [{pontoId, adiantadoS}]}`."""
+        """Conta quanto cada gravador está adiantado da hora certa: `{relogios: [{pontoId, adiantadoS}]}`. Com
+        `gravacaoMaisAntiga` (a hora certa, ou nulo), conta também até onde vai a gravação daquela câmera."""
         return self._pedir("POST", "/v1/agentes/relogios", corpo)
 
     def responder(

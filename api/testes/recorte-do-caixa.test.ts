@@ -353,6 +353,28 @@ describe('a porta do recorte (Postgres real)', { skip: !URL_DO_BANCO && 'sem DAT
     assert.deepEqual((await relogios(medida)).json(), { ok: true, guardados: 2 });
     assert.equal((await relogios({ relogios: [{ pontoId: ids.balcao, adiantadoS: 1.5 }] })).statusCode, 422);
 
+    // Até onde vai a gravação: nunca medida é nula; medida sem nenhuma diz que não há; e quem só conta o relógio não apaga.
+    assert.deepEqual((await cameras()).cameras.map((c: { gravacao: unknown }) => c.gravacao), [null, null]);
+    const antiga = new Date(Math.floor((Date.now() - 15 * 3_600_000) / 1000) * 1000);
+    const comGravacao = { relogios: [
+      { pontoId: ids.balcao, adiantadoS: -65, gravacaoMaisAntiga: antiga.toISOString() },
+      { pontoId: ids.cozinha, adiantadoS: 0, gravacaoMaisAntiga: null },
+    ] };
+    assert.deepEqual(chaves(comGravacao.relogios[0]!), chaves(CONTRATO.relogios.corpoComAGravacao.relogios[0]));
+    assert.deepEqual((await relogios(comGravacao, tokenDoOutro)).json(), { ok: true, guardados: 0 });
+    assert.deepEqual((await relogios(comGravacao)).json(), { ok: true, guardados: 2 });
+    for (const volta of ['medida', 'só o relógio, depois']) {
+      const lidas = (await cameras()).cameras as { gravacao: { mais_antiga: string | null; medida_em: string } }[];
+      assert.deepEqual(lidas.map((c) => c.gravacao.mais_antiga), [antiga.toISOString(), null], volta);
+      assert.ok(lidas.every((c) => Math.abs(Date.now() - Date.parse(c.gravacao.medida_em)) < 60_000), volta);
+      assert.deepEqual(chaves(lidas[0]!.gravacao), chaves(CONTRATO.porta.respostas.cameras.cameras[0].gravacao));
+      assert.deepEqual((await relogios(medida)).json(), { ok: true, guardados: 2 });
+    }
+    for (const torta of ['ontem', '2026-12-26T18:10:00', 7, new Date(Date.now() + 3_600_000).toISOString()]) {
+      const r = await relogios({ relogios: [{ pontoId: ids.balcao, adiantadoS: -65, gravacaoMaisAntiga: torta }] });
+      assert.equal(r.statusCode, 422, String(torta));
+    }
+
     await pool.query(
       `insert into resumo_hora (tenant_id, loja_id, agente_id, regra_id, zona_id, hora, capturas, sem_quadro)
        select $1, $2, $3, $4, $5, date_trunc('hour', now()) - make_interval(hours => x), 20, case when x < 3 then 20 else 0 end from generate_series(1, 5) x`,

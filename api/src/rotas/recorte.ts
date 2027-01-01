@@ -9,7 +9,7 @@
 //   Regem   GET    /v1/integracao/recortes/{id}   busca
 //   Regem   DELETE /v1/integracao/recortes/{id}   manda apagar; sozinho, sai em 24 horas
 //   Regem   GET    /v1/integracao/cameras         como está cada câmera, sem imagem nenhuma
-//   loja    POST   /v1/agentes/relogios           o relógio de cada gravador, medido
+//   loja    POST   /v1/agentes/relogios           o relógio de cada gravador e até onde vai a gravação, medidos
 //
 // Quem pede usa o token do TRANSPORTE com o tipo `recorte` (o da
 // distribuição, `fart_`), próprio para isto: o código de acesso que a
@@ -378,8 +378,11 @@ export function rotasDoRecorte(app: FastifyInstance, pool: pg.Pool): void {
     const loja = await lojaDaLeitura(req, resposta);
     if (!loja) return resposta;
     const [pontos, areas, horas, regras, programa] = [
-      await pool.query<{ id: string; nome: string; canal: number | null; setor: string; adiantado_s: number | null; medido_em: Date | null }>(
-        `select p.id, p.nome, p.canal, s.nome as setor, g.adiantado_s, g.medido_em
+      await pool.query<{
+        id: string; nome: string; canal: number | null; setor: string; adiantado_s: number | null; medido_em: Date | null;
+        gravacao_mais_antiga: Date | null; gravacao_medida_em: Date | null;
+      }>(
+        `select p.id, p.nome, p.canal, s.nome as setor, g.adiantado_s, g.medido_em, g.gravacao_mais_antiga, g.gravacao_medida_em
            from ponto p
            join setor s on s.id = p.setor_id
            left join relogio_do_gravador g on g.ponto_id = p.id
@@ -437,12 +440,14 @@ export function rotasDoRecorte(app: FastifyInstance, pool: pg.Pool): void {
             sem_imagem_desde: vista.semImagemDesde,
             quedas: vista.quedas,
             relogio: p.adiantado_s === null || p.medido_em === null ? null : { adiantado_s: p.adiantado_s, medido_em: p.medido_em.toISOString() },
+            // Nulo = nunca se mediu. Medida com `mais_antiga` nula = o gravador não tem gravação desta câmera.
+            gravacao: p.gravacao_medida_em === null ? null : { mais_antiga: iso(p.gravacao_mais_antiga), medida_em: p.gravacao_medida_em.toISOString() },
           };
         }),
     };
   });
 
-  // ───────────────────────── o relógio, medido pela loja ─────────────────────────
+  // ───────────────────────── o relógio e a gravação, medidos pela loja ─────────────────────────
 
   app.post('/v1/agentes/relogios', { bodyLimit: 32 * 1024 }, async (req, resposta) => {
     let quem;
@@ -454,28 +459,56 @@ export function rotasDoRecorte(app: FastifyInstance, pool: pg.Pool): void {
     }
     const bruto = (req.body as { relogios?: unknown } | null)?.relogios;
     const lidos = (Array.isArray(bruto) ? bruto : []).filter(
-      (x): x is { pontoId: string; adiantadoS: number } =>
-        typeof x?.pontoId === 'string' && UUID.test(x.pontoId) && Number.isInteger(x.adiantadoS) && Math.abs(x.adiantadoS) <= 2_000_000_000,
+      (x): x is MedidaDoGravador =>
+        typeof x?.pontoId === 'string' && UUID.test(x.pontoId) && Number.isInteger(x.adiantadoS) && Math.abs(x.adiantadoS) <= 2_000_000_000
+        && gravacaoVale(x.gravacaoMaisAntiga),
     );
     if (!Array.isArray(bruto) || bruto.length > 64 || lidos.length !== bruto.length) {
-      return resposta.status(422).send({ erro: 'validacao', mensagem: 'relogios: até 64, cada um com pontoId e adiantadoS (segundos, inteiro)' });
+      return resposta.status(422).send({
+        erro: 'validacao',
+        mensagem: 'relogios: até 64, cada um com pontoId e adiantadoS (segundos, inteiro); gravacaoMaisAntiga, se vier, é uma hora que já passou, com o fuso, ou nula',
+      });
     }
     return { ok: true, guardados: await guardarRelogios(pool, quem.lojaId, lidos) };
   });
 }
 
-/** A medida do relógio, só das câmeras desta loja. Devolve quantas entraram. */
-async function guardarRelogios(quem: pg.Pool | pg.PoolClient, lojaId: string, lidos: { pontoId: string; adiantadoS: number }[]): Promise<number> {
-  const unicos = [...new Map(lidos.map((x) => [x.pontoId.toLowerCase(), x.adiantadoS])).entries()];
+/** O que o programa da loja mediu de uma câmera. Sem `gravacaoMaisAntiga`, só o relógio; com ela nula, "não há gravação". */
+interface MedidaDoGravador {
+  pontoId: string;
+  adiantadoS: number;
+  gravacaoMaisAntiga?: string | null;
+}
+
+/** A folga para o computador que recebe estar um pouco atrás de quem mediu. */
+const FOLGA_DO_FUTURO_MS = 10 * 60_000;
+
+function gravacaoVale(v: unknown): boolean {
+  if (v === undefined || v === null) return true;
+  if (typeof v !== 'string' || !INSTANTE.test(v)) return false;
+  const t = new Date(v).getTime();
+  return !Number.isNaN(t) && t <= Date.now() + FOLGA_DO_FUTURO_MS;
+}
+
+/** A medida do relógio (e a da gravação, quando veio), só das câmeras desta loja. Devolve quantas entraram. */
+async function guardarRelogios(quem: pg.Pool | pg.PoolClient, lojaId: string, lidos: MedidaDoGravador[]): Promise<number> {
+  const unicos = [...new Map(lidos.map((x) => [x.pontoId.toLowerCase(), x])).entries()];
   if (unicos.length === 0) return 0;
   const r = await quem.query(
-    `insert into relogio_do_gravador (ponto_id, loja_id, adiantado_s, medido_em)
-     select p.id, s.loja_id, x.adiantado, now()
-       from unnest($2::uuid[], $3::integer[]) as x(ponto_id, adiantado)
+    `insert into relogio_do_gravador (ponto_id, loja_id, adiantado_s, medido_em, gravacao_mais_antiga, gravacao_medida_em)
+     select p.id, s.loja_id, x.adiantado, now(), x.antiga, case when x.mediu then now() end
+       from unnest($2::uuid[], $3::integer[], $4::timestamptz[], $5::boolean[]) as x(ponto_id, adiantado, antiga, mediu)
        join ponto p on p.id = x.ponto_id
        join setor s on s.id = p.setor_id and s.loja_id = $1
-     on conflict (ponto_id) do update set adiantado_s = excluded.adiantado_s, medido_em = excluded.medido_em, loja_id = excluded.loja_id`,
-    [lojaId, unicos.map(([id]) => id), unicos.map(([, s]) => s)],
+     on conflict (ponto_id) do update
+       set adiantado_s = excluded.adiantado_s, medido_em = excluded.medido_em, loja_id = excluded.loja_id,
+           -- Quem só mediu o relógio não apaga a última medida da gravação.
+           gravacao_mais_antiga = case when excluded.gravacao_medida_em is null then relogio_do_gravador.gravacao_mais_antiga else excluded.gravacao_mais_antiga end,
+           gravacao_medida_em = coalesce(excluded.gravacao_medida_em, relogio_do_gravador.gravacao_medida_em)`,
+    [
+      lojaId, unicos.map(([id]) => id), unicos.map(([, x]) => x.adiantadoS),
+      unicos.map(([, x]) => x.gravacaoMaisAntiga ?? null), unicos.map(([, x]) => x.gravacaoMaisAntiga !== undefined),
+    ],
   );
   return r.rowCount ?? 0;
 }

@@ -58,6 +58,9 @@ class _Estado:
         self.corpo = secrets.token_bytes(5000)
         self.hora = "2026-10-09 19:51:24"
         self.resposta_da_hora: bytes | None = None   # o corpo inteiro, no lugar de `result=<hora>`
+        self.paginas: list[object] = []       # a busca: a lista dos começos de cada página (ou o corpo cru, ou um status)
+        self.resposta_da_busca = b"OK\r\n"    # o que o `findFile` responde
+        self.numero_da_busca = b"result=08137\r\n"
         self.qop: str | None = "auth"
         self.algoritmo: str | None = None
         self.opaco: str | None = None
@@ -162,6 +165,8 @@ class _Gravador(BaseHTTPRequestHandler):
             if self.path.startswith("/cgi-bin/global.cgi"):
                 corpo = e.resposta_da_hora if e.resposta_da_hora is not None else f"result={e.hora}\r\n".encode()
                 self._responder(200, "text/plain", corpo)
+            elif self.path.startswith("/cgi-bin/mediaFileFind.cgi"):
+                self._buscar()
             elif self.path.startswith("/cgi-bin/loadfile.cgi"):
                 if e.status_do_trecho != 200:
                     self._responder(e.status_do_trecho, "text/plain", b"Error\r\n")
@@ -172,6 +177,27 @@ class _Gravador(BaseHTTPRequestHandler):
         finally:
             with e.guarda:
                 e.juntos -= 1
+
+    def _buscar(self) -> None:
+        """A busca do que há gravado, como a especificação da fabricante: criar, procurar, ler, fechar."""
+        e = self.estado
+        if "action=factory.create" in self.path:
+            self._responder(200, "text/plain", e.numero_da_busca)
+        elif "action=findFile" in self.path:
+            self._responder(200, "text/plain", e.resposta_da_busca)
+        elif "action=findNextFile" in self.path:
+            pagina = e.paginas.pop(0) if e.paginas else []
+            if isinstance(pagina, int):
+                self._responder(pagina, "text/plain", b"Error\r\n")
+                return
+            if isinstance(pagina, list):
+                linhas = [f"found={len(pagina)}"]
+                for i, comeco in enumerate(pagina):
+                    linhas += [f"items[{i}].Channel=3", f"items[{i}].StartTime={comeco}", f"items[{i}].EndTime={comeco}", f"items[{i}].Type=dav"]
+                pagina = ("\r\n".join(linhas) + "\r\n").encode()
+            self._responder(200, "text/plain", pagina)
+        else:
+            self._responder(200, "text/plain", b"OK\r\n")
 
     def _responder(self, status: int, tipo: str, corpo: bytes, *, declarar: int | None = -1, gotejar: float = 0.0) -> None:
         self.send_response(status)
@@ -702,6 +728,87 @@ def test_o_relogio_diz_quanto_o_gravador_esta_adiantado(gravador):
     [b"OK\r\n", b"result=ontem\r\n", b"result=2026-13-45 99:99:99\r\n", b"", b"hora=2026-10-09 19:51:24\r\n", b"result=2026-10-09 19:51:24x\r\n"],
 )
 def test_hora_fora_do_formato_e_erro_e_nao_vira_medida(gravador, resposta):
+    _hora_fora_do_formato(gravador, resposta)
+
+
+# ───────────────────────── o que há gravado ─────────────────────────
+
+# O gravador marca 19:51:24 e está 27 s adiantado: a hora do computador é 19:50:57.
+NO_COMPUTADOR = datetime(2026, 10, 9, 19, 50, 57)
+
+
+def _busca(porta: int) -> ClienteDeArquivo:
+    return _cliente(porta, hora_do_computador=lambda: NO_COMPUTADOR)
+
+
+def _passos(estado: _Estado) -> list[str]:
+    return [c.split("action=")[1].split("&")[0] for c, cred in estado.pedidos if cred and "mediaFileFind" in c]
+
+
+def test_em_ordem_a_primeira_pagina_basta_e_a_busca_e_fechada(gravador):
+    estado, porta = gravador
+    # O medido na loja em 08/10/2026: arquivos de 30 minutos, o mais antigo de 21h da véspera.
+    estado.paginas = [["2026-10-08 21:00:00", "2026-10-08 21:30:00", "2026-10-09 19:30:00"], ["2026-10-01 00:00:00"]]
+
+    assert _busca(porta).gravacao_mais_antiga(4) == datetime(2026, 10, 8, 21, 0)
+    assert _passos(estado) == ["factory.create", "findFile", "findNextFile", "close", "destroy"]
+    procurar = next(c for c, cred in estado.pedidos if cred and "findFile" in c)
+    assert "object=08137&condition.Channel=4&" in procurar and "condition.Types[0]=dav" in procurar
+    # A janela é no relógio do gravador, e passa de hoje.
+    assert "condition.EndTime=2026-10-10%2019:51:2" in procurar and "condition.StartTime=2025-09-04%2019:51:2" in procurar
+
+
+@pytest.mark.parametrize("paginas", [
+    [["2026-10-09 19:30:00", "2026-10-09 19:00:00"], ["2026-10-09 04:00:00", "2026-10-09 03:30:00"]],     # do mais novo para o mais velho
+    [["2026-10-09 19:00:00", "2026-10-09 03:30:00", "2026-10-09 19:30:00"]],                              # sem ordem nenhuma
+    [["2026-10-09 03:30:00"]],                                                                          # um arquivo só não diz a ordem
+    [b"found=1\r\nitems[0]. Channel =1\r\nitems[0]. StartTime =2026-10-9 3:30:00\r\n"],                     # como a especificação escreve
+])
+def test_fora_de_ordem_le_ate_o_fim(gravador, paginas):
+    estado, porta = gravador
+    estado.paginas = list(paginas)
+    assert _busca(porta).gravacao_mais_antiga(1) == datetime(2026, 10, 9, 3, 30)
+    assert _passos(estado).count("findNextFile") == len(paginas) + 1 and _passos(estado)[-2:] == ["close", "destroy"]
+
+
+def test_sem_gravacao_nenhuma_e_resposta_e_nao_erro(gravador):
+    estado, porta = gravador
+    assert _busca(porta).gravacao_mais_antiga(1) is None
+    assert _passos(estado) == ["factory.create", "findFile", "findNextFile", "close", "destroy"]
+
+
+@pytest.mark.parametrize("torto, frase", [
+    (dict(numero_da_busca=b"Error\r\n"), "não abriu a busca"),
+    (dict(numero_da_busca=b"result=8137&action=reboot\r\n"), "não abriu a busca"),
+    (dict(resposta_da_busca=b"Error\r\n"), "não aceitou a busca"),
+    (dict(paginas=[b"OK\r\n"]), "fora do formato esperado"),
+    (dict(paginas=[b"found=2\r\nitems[0].StartTime=2026-10-09 03:30:00\r\n"]), "fora do formato esperado"),
+    (dict(paginas=[b"found=1\r\nitems[0].StartTime=ontem\r\n"]), "fora do formato esperado"),
+    (dict(paginas=[["2026-10-09 19:30:00", "2026-10-09 19:00:00"], 400]), "HTTP 400"),                    # parou no meio, sem dizer o fim
+    (dict(paginas=[["2026-10-09 23:00:00", "2026-10-09 23:30:00"]]), "começa no futuro"),
+])
+def test_o_que_nao_se_entende_nunca_vira_nao_ha_gravacao(gravador, torto, frase):
+    estado, porta = gravador
+    for nome, valor in torto.items():
+        setattr(estado, nome, valor)
+    with pytest.raises(ErroDoGravador, match=frase) as e:
+        _busca(porta).gravacao_mais_antiga(1)
+    assert not isinstance(e.value, PedidoRecusado)
+    assert not any("reboot" in c for c, _ in estado.pedidos)
+    # Aberta, a busca é sempre devolvida ao gravador.
+    assert ("destroy" in _passos(estado)) == ("numero_da_busca" not in torto)
+
+
+def test_gravador_com_arquivos_demais_fora_de_ordem_e_erro(gravador, monkeypatch):
+    estado, porta = gravador
+    monkeypatch.setattr(arquivo, "PAGINAS_DA_BUSCA", 2)
+    estado.paginas = [["2026-10-09 19:30:00", "2026-10-09 19:00:00"]] * 5
+    with pytest.raises(ErroDoGravador, match="arquivos demais"):
+        _busca(porta).gravacao_mais_antiga(1)
+    assert _passos(estado)[-2:] == ["close", "destroy"]
+
+
+def _hora_fora_do_formato(gravador, resposta):
     estado, porta = gravador
     estado.resposta_da_hora = resposta
     c = _cliente(porta)

@@ -84,6 +84,8 @@ ANTES = (timedelta(hours=1), timedelta(hours=3))
 # De quanto em quanto tempo os relógios dos gravadores são medidos sem ninguém pedir, e quando tentar de novo.
 INTERVALO_DOS_RELOGIOS_S = 6 * 3600.0
 DE_NOVO_S = 30 * 60.0
+# A gravação mais antiga muda devagar: uma pergunta por câmera por dia.
+INTERVALO_DAS_GRAVACOES_S = 24 * 3600.0
 
 
 class SemRecorte(Exception):
@@ -386,3 +388,59 @@ class MedidorDeRelogios:
                 self.cliente.relogios_dos_gravadores({"relogios": medidos[i:i + 64]})
             self._proxima = agora + INTERVALO_DOS_RELOGIOS_S
         return len(medidos)
+
+
+class MedidorDeGravacoes:
+    """Pergunta, uma vez por dia, até onde vai a gravação de cada câmera, e conta à nuvem.
+
+    Sem isto ninguém sabe por quantas horas a imagem de um caso ainda existe: a loja informa "30 dias" e o disco guarda
+    quinze horas. **Uma câmera por volta do laço**, para a batida não esperar pela loja inteira. O gravador que não
+    responde, ou que não entende a busca, fica sem medida nova; "não sei" nunca vira "não há gravação".
+    """
+
+    def __init__(
+        self, sincronizador: Sincronizador, cliente, *,
+        gravador_de: Callable[[PontoConfig, str | Path], ClienteDeArquivo] = gravador_do_ponto,
+        relogio: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.sincronizador, self.cliente = sincronizador, cliente
+        self._gravador_de, self._relogio = gravador_de, relogio
+        self._fila: list[PontoConfig] = []
+        self._proxima = 0.0
+
+    def volta(self) -> bool:
+        """Mede uma câmera e manda, se está na hora. Devolve se mandou."""
+        agora = self._relogio()
+        config, do_computador = self.sincronizador.config, self.sincronizador.adiantado_do_servidor
+        if config is None or do_computador is None:
+            return False
+        if not self._fila:
+            if agora < self._proxima:
+                return False
+            self._fila = [p for p in config.pontos if p.host and p.canal]
+            self._proxima = agora + INTERVALO_DAS_GRAVACOES_S
+            if not self._fila:
+                return False
+        ponto = self._fila.pop(0)
+        try:
+            gravador = self._gravador_de(ponto, self.sincronizador.caminho)
+            adiantado = gravador.relogio() + do_computador
+            comeco = gravador.gravacao_mais_antiga(ponto.canal)
+        except (ErroDoGravador, SemRecorte, cofre.ErroDoCofre) as e:
+            # As outras câmeras do mesmo gravador teriam a mesma resposta: ele fica para daqui a algumas horas.
+            _log.info("não medi a gravação mais antiga de um gravador: %s", e)
+            self._fila = [p for p in self._fila if p.host != ponto.host]
+            self._proxima = min(self._proxima, agora + INTERVALO_DOS_RELOGIOS_S)
+            return False
+        certa = None if comeco is None else (comeco - adiantado).astimezone(timezone.utc)
+        try:
+            self.cliente.relogios_dos_gravadores({"relogios": [{
+                "pontoId": ponto.id,
+                "adiantadoS": _segundos(adiantado),
+                "gravacaoMaisAntiga": None if certa is None else certa.isoformat(timespec="seconds").replace("+00:00", "Z"),
+            }]})
+        except Exception:
+            # A nuvem caiu: começa de novo daqui a meia hora, em vez de perder o dia desta câmera.
+            self._fila, self._proxima = [], agora + DE_NOVO_S
+            raise
+        return True

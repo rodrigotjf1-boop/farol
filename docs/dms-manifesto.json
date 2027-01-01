@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Porta das fichas do Farol",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "O sistema da loja (o PDV, o ERP) envia as fichas técnicas do cardápio e consulta o que o Farol tem dele. A credencial é o código de acesso que a diretoria cria no console, para uma loja; ele não abre câmeras, alertas, análises nem outra loja. O Regem, com a credencial da distribuição, pede também o recorte do caixa (uma imagem da área marcada, numa hora, com os rostos apagados dentro da loja) e lê como está cada câmera, sem imagem.",
     "x-dms-produto": "farol",
     "x-dms-pacote": "0.13.0"
@@ -377,7 +377,7 @@
     "/v1/integracao/cameras": {
       "get": {
         "operationId": "get_v1_integracao_cameras",
-        "summary": "Como está cada câmera da loja (com loja_regem_id na consulta): com ou sem imagem, desde quando, as quedas dos 7 dias e o relógio do gravador. Sem imagem nenhuma. \"nao_sei\" quando ninguém olhou a câmera.",
+        "summary": "Como está cada câmera da loja (com loja_regem_id na consulta): com ou sem imagem, desde quando, as quedas dos 7 dias, o relógio do gravador e a gravação mais antiga que ele ainda tem. Sem imagem nenhuma. \"nao_sei\" quando ninguém olhou a câmera; gravacao nula quando o programa da loja ainda não mediu.",
         "x-dms-permissao": "cameras.ler",
         "x-dms-limite": [
           {
@@ -420,6 +420,10 @@
                       "relogio": {
                         "adiantado_s": 420,
                         "medido_em": "2026-12-27T12:00:08.000Z"
+                      },
+                      "gravacao": {
+                        "mais_antiga": "2026-12-26T18:10:00.000Z",
+                        "medida_em": "2026-12-27T09:00:12.000Z"
                       }
                     }
                   ]
