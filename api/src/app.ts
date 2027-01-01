@@ -29,6 +29,7 @@ import { rotasDoLinkAoVivo } from './rotas/link-ao-vivo.js';
 import { rotasDoEspecialista } from './rotas/especialista.js';
 import { rotasDePadroes } from './rotas/padroes.js';
 import { rotasDePreview } from './rotas/preview.js';
+import { rotasDoRecorte } from './rotas/recorte.js';
 import { rotasDoRegem } from './rotas/regem.js';
 import { rotasDeRegras } from './rotas/regras.js';
 import { rotasDeEstudos } from './rotas/estudos.js';
@@ -196,6 +197,7 @@ export function criarApp(
   rotasDeSessao(app, pool);
   rotasDoConsole(app, pool);
   rotasDoComputador(app, pool);
+  rotasDoRecorte(app, pool);
   rotasDeRegras(app, pool);
   rotasDeEstudos(app, pool);
   rotasDeDiagnostico(app, pool);

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Porta das fichas do Farol",
-    "version": "1.0.0",
-    "description": "O sistema da loja (o PDV, o ERP) envia as fichas técnicas do cardápio e consulta o que o Farol tem dele. A credencial é o código de acesso que a diretoria cria no console, para uma loja; ele não abre câmeras, alertas, análises nem outra loja.",
+    "version": "1.1.0",
+    "description": "O sistema da loja (o PDV, o ERP) envia as fichas técnicas do cardápio e consulta o que o Farol tem dele. A credencial é o código de acesso que a diretoria cria no console, para uma loja; ele não abre câmeras, alertas, análises nem outra loja. O Regem, com a credencial da distribuição, pede também o recorte do caixa (uma imagem da área marcada, numa hora, com os rostos apagados dentro da loja) e lê como está cada câmera, sem imagem.",
     "x-dms-produto": "farol",
     "x-dms-pacote": "0.13.0"
   },
@@ -158,6 +158,292 @@
           }
         }
       }
+    },
+    "/v1/integracao/recortes": {
+      "post": {
+        "operationId": "post_v1_integracao_recortes",
+        "summary": "Pede o recorte do caixa numa hora. Responde 202 com a situação \"pedido\"; quando não dá, responde 200 com \"sem_recorte\" e o motivo (falta marcar a área, o programa da loja desligado). A mesma chave devolve o mesmo recorte.",
+        "x-dms-permissao": "recortes.ler",
+        "x-dms-escrita": "chave",
+        "x-dms-limite": [
+          {
+            "porHora": 60,
+            "por": "empresa"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "loja_regem_id": "3b1f0a5e-7a44-4f5e-8c57-1f6f2f0f9d33",
+                "caixa": "Caixa 1",
+                "hora": "2026-12-27T00:14:20.000Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "recorte": {
+                    "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44",
+                    "situacao": "pedido",
+                    "motivo": null,
+                    "frase": null,
+                    "caixa": "Caixa 1",
+                    "hora": "2026-12-27T00:14:20.000Z",
+                    "instante": null,
+                    "camera": "Balcão",
+                    "canal": 2,
+                    "relogio": null,
+                    "pedido_em": "2026-12-27T12:00:00.000Z",
+                    "pronto_em": null,
+                    "vence_em": "2026-12-28T12:00:00.000Z",
+                    "imagem": null
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "credencialDaDistribuicao": []
+          }
+        ]
+      }
+    },
+    "/v1/integracao/recortes/{id}": {
+      "get": {
+        "operationId": "get_v1_integracao_recortes_id",
+        "summary": "Busca o recorte (com loja_regem_id na consulta): a imagem, quando está pronta, ou por que não há. A imagem espera 24 horas.",
+        "x-dms-permissao": "recortes.ler",
+        "x-dms-limite": [
+          {
+            "porMinuto": 120,
+            "por": "empresa"
+          },
+          {
+            "porMinuto": 1200,
+            "por": "chave"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "recorte": {
+                    "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44",
+                    "situacao": "pronto",
+                    "motivo": null,
+                    "frase": null,
+                    "caixa": "Caixa 1",
+                    "hora": "2026-12-27T00:14:20.000Z",
+                    "instante": "2026-12-27T00:14:21.000Z",
+                    "camera": "Balcão",
+                    "canal": 2,
+                    "relogio": {
+                      "adiantado_s": 420,
+                      "medido_em": "2026-12-27T12:00:08.000Z"
+                    },
+                    "pedido_em": "2026-12-27T12:00:00.000Z",
+                    "pronto_em": "2026-12-27T12:00:12.000Z",
+                    "vence_em": "2026-12-28T12:00:00.000Z",
+                    "imagem": {
+                      "tipo": "image/jpeg",
+                      "largura": 640,
+                      "altura": 360,
+                      "marca": "d20f6ffd523b78a86cd2f916fa34af5d1918d75f7b142237c752ad6b254213ab",
+                      "base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "credencialDaDistribuicao": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "delete_v1_integracao_recortes_id",
+        "summary": "Apaga o recorte (com loja_regem_id na consulta) e confirma. Apagar de novo responde igual.",
+        "x-dms-permissao": "recortes.ler",
+        "x-dms-escrita": "substituicao",
+        "x-dms-limite": [
+          {
+            "porMinuto": 120,
+            "por": "empresa"
+          },
+          {
+            "porMinuto": 1200,
+            "por": "chave"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "recorte": {
+                    "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44",
+                    "situacao": "apagado",
+                    "apagado_em": "2026-12-27T12:00:20.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "credencialDaDistribuicao": []
+          }
+        ]
+      }
+    },
+    "/v1/integracao/cameras": {
+      "get": {
+        "operationId": "get_v1_integracao_cameras",
+        "summary": "Como está cada câmera da loja (com loja_regem_id na consulta): com ou sem imagem, desde quando, as quedas dos 7 dias e o relógio do gravador. Sem imagem nenhuma. \"nao_sei\" quando ninguém olhou a câmera.",
+        "x-dms-permissao": "cameras.ler",
+        "x-dms-limite": [
+          {
+            "porMinuto": 120,
+            "por": "empresa"
+          },
+          {
+            "porMinuto": 1200,
+            "por": "chave"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "agora": "2026-12-27T12:00:00.000Z",
+                  "programa": {
+                    "ligado": true,
+                    "visto_em": "2026-12-27T11:59:52.000Z",
+                    "manda_recorte": true
+                  },
+                  "cameras": [
+                    {
+                      "id": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11",
+                      "nome": "Balcão",
+                      "canal": 2,
+                      "setor": "Atendimento",
+                      "caixas": [
+                        "Caixa 1"
+                      ],
+                      "confere": [
+                        "Fila no balcão"
+                      ],
+                      "imagem": "com",
+                      "vista_em": "2026-12-27T11:00:00.000Z",
+                      "sem_imagem_desde": null,
+                      "quedas": [],
+                      "relogio": {
+                        "adiantado_s": 420,
+                        "medido_em": "2026-12-27T12:00:08.000Z"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "credencialDaDistribuicao": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -166,6 +452,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "A chave dms_ap_ do acesso próprio (Padrão §2.2)"
+      },
+      "credencialDaDistribuicao": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "O token fart_ que a distribuição emite para o Regem, com o tipo \"recorte\". Não é dado a parceiro nem à loja."
       }
     },
     "schemas": {
@@ -198,7 +489,22 @@
       }
     }
   },
-  "x-dms-permissoes": {},
+  "x-dms-permissoes": {
+    "recortes.ler": {
+      "frase": "Pedir uma imagem do balcão do caixa numa hora, sem rosto, e mandar apagar. O vídeo não sai da loja.",
+      "classes": [
+        "dms"
+      ],
+      "sensivel": true
+    },
+    "cameras.ler": {
+      "frase": "Ver quais câmeras estão com imagem e se o relógio do gravador está certo. Nenhuma imagem.",
+      "classes": [
+        "dms"
+      ],
+      "sensivel": false
+    }
+  },
   "x-dms-limite": [
     {
       "porMinuto": 60,
