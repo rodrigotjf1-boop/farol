@@ -22,6 +22,8 @@ npm run provisionar -- transporte-revogar <transporteId>  (revoga um; os outros 
   recupera depois. Perdeu, emite outro e revoga o antigo.
 - Ele só faz duas coisas: **reivindicar** envios dos tipos dados na emissão (`whatsapp`, `email`, `kds`, `webhook`) e
   **devolver o resultado** dos envios que ele mesmo reivindicou. Não abre nenhuma outra rota.
+- O tipo `recorte` (desde 01/01/2027, migration 070) é à parte: vai sozinho no token, não leva alerta nenhum e só abre as
+  rotas do recorte do caixa e da lista de câmeras (`docs/recorte-do-caixa.md`).
 - A credencial geral da distribuição (`x-farol-admin`) **não vale** nestas rotas: até 14/10/2026 valia, e quem
   entregasse os alertas carregaria a chave que emite agente e cadastra loja, de todas as lojas (pedido da sessão do
   Hub DMS, aprovado pelo dono).

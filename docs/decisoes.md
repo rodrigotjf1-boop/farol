@@ -11951,3 +11951,25 @@ lista dos outros aparecia aberta com o botão dizendo "Ver" — o `hidden` perdi
 
 **Depois do deploy:** quem escolhe na tela é o dono — Montagem balcão todos os dias, só os ímpares; Montagem delivery de
 segunda a quinta. O lado só chega com o Regem da loja na versão que grava o toque do KDS.
+
+## 01/01/2027 · O recorte do caixa para o Regem: a área marcada, sem rosto, cortada dentro da loja (migration 070; contrato 1.1.0)
+
+O Regem passa a mostrar ao presidente da loja a imagem da hora de um caso do caixa (fase OL3 da peça "Conferir pela câmera e
+pela foto", protótipo aprovado no Regem). O desenho inteiro está em `docs/recorte-do-caixa.md`; aqui, o porquê de cada escolha.
+
+- **O corte é na loja, e o pedido desce na batida.** Nada de transporte novo: um comando (`recortar_caixa`) no canal que já
+  leva o quadro do preview. O vídeo baixado vive numa pasta temporária e sai antes da resposta.
+- **Quem apaga a cabeça é o detector de PESSOAS, não o de rosto.** O de rosto acha em 3 de 8 canais com gente (medido,
+  `pipeline/recorte.py`): câmera de teto não mostra rosto de frente. A pessoa em pé perde a parte de cima; a vista de cima
+  ou cortada pelo balcão perde o corpo inteiro. Apagar demais é o erro aceito; deixar uma cabeça, não.
+- **`FAROL_BORRAR_ROSTOS=0` não vale para o recorte.** A variável é das imagens de análise, que ficam no Farol; este vai para
+  a tela de outro produto. Sem detector na loja, a resposta é o motivo, e nada sai.
+- **A área é o quadro que já existe**, com o papel "caixa e gaveta" e o nome do caixa: nenhuma tela nova de marcar. A
+  imagem completa do canal nunca vale, e mais de 60% da imagem é recusado.
+- **A hora é a certa.** O programa mede o gravador contra o computador e o computador contra o servidor (a hora que a batida
+  já devolvia). Sem a segunda medida, o desvio vai nulo.
+- **Credencial à parte** (`fart_` com o tipo `recorte`, sozinho): o token que entrega alertas não abre imagem.
+- **A imagem fica até 24 horas** no banco do Farol e sai quando o Regem manda apagar.
+
+Nenhuma rota de antes mudou (comparador de manifestos: aditiva). Falta medir numa câmera de verdade, com o dono: o recorte
+saiu só de vídeo desenhado.

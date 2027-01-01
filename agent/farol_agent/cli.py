@@ -1277,6 +1277,10 @@ def cmd_servir(args: argparse.Namespace) -> int:
     if not borrao_ligado():
         print("borrão de rosto DESLIGADO neste computador (FAROL_BORRAR_ROSTOS): as imagens saem como vieram")
 
+    # Um pedido pequeno a cada gravador de seis em seis horas: é o que deixa o console e o Regem dizerem "o relógio
+    # está 7 minutos adiantado".
+    from farol_agent.recorte_do_caixa import MedidorDeRelogios
+
     try:
         laco(
             sincronizador,
@@ -1284,6 +1288,7 @@ def cmd_servir(args: argparse.Namespace) -> int:
             intervalo=args.intervalo,
             voltas=args.voltas,
             auditoria=auditoria,
+            relogios=MedidorDeRelogios(sincronizador, cliente),
         )
     except KeyboardInterrupt:
         print("\n  parado\n")

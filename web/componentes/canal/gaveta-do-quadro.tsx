@@ -195,10 +195,10 @@ export function GavetaDoQuadro({
             <Alerta icone={Info}>{muda.muda}</Alerta>
             <Alerta tom="atencao" icone={TriangleAlert}>
               {muda.cuidado}
-              {agenteSabeBancada === false && (
+              {papel === 'montagem' && agenteSabeBancada === false && (
                 <> O computador desta loja ainda não tem esta regra: até ele ser atualizado, a imagem é conferida como sempre.</>
               )}
-              {agenteSabeBancada === null && <> Esta loja ainda não tem agente instalado: a regra vale quando ele estiver lá.</>}
+              {papel === 'montagem' && agenteSabeBancada === null && <> Esta loja ainda não tem agente instalado: a regra vale quando ele estiver lá.</>}
             </Alerta>
           </div>
         ) : (

@@ -83,6 +83,9 @@ class ErroDaNuvem(Exception):
 #   planta   a planta viva com o rastreio firme (A26, 28/10/2026): usa os
 #            móveis da planta, a altura e a área calibrada de cada câmera, e
 #            manda as pessoas ao vivo.
+#   recorte  o recorte do caixa: atende `recortar_caixa` (a área marcada, sem
+#            rosto) e conta o relógio de cada gravador. Sem isto declarado, a
+#            nuvem responde "precisa ser atualizado" a quem pede o recorte.
 #
 # A nuvem GUARDA a declaração (é como o console sabe o que já vale na loja).
 # "bancada", "fichas", "treino" e "planta" não mudam o que desce — o papel do
@@ -92,7 +95,7 @@ class ErroDaNuvem(Exception):
 # novo ("planta" foi posto para isto: a configuração guardada antes da planta
 # descer, com a mesma versão, era usada sem ela). A lista é a de
 # `contratos/o-que-o-agente-sabe.json`.
-SABE: tuple[str, ...] = ("estados", "estudo", "bancada", "fichas", "treino", "planta")
+SABE: tuple[str, ...] = ("estados", "estudo", "bancada", "fichas", "treino", "planta", "recorte")
 
 
 class ClienteNuvem:
@@ -182,6 +185,10 @@ class ClienteNuvem:
     def recortes_para_marcar(self, corpo: dict[str, Any]) -> dict[str, Any]:
         """Manda os recortes da noite que a loja escolheu para marcar, até 25 por envio (A24 F3, migration 055)."""
         return self._pedir("POST", "/v1/agentes/treino/recortes", corpo)
+
+    def relogios_dos_gravadores(self, corpo: dict[str, Any]) -> dict[str, Any]:
+        """Conta quanto cada gravador está adiantado da hora certa: `{relogios: [{pontoId, adiantadoS}]}`."""
+        return self._pedir("POST", "/v1/agentes/relogios", corpo)
 
     def responder(
         self,

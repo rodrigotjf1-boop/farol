@@ -183,6 +183,12 @@ def atender(comando: dict[str, Any], sincronizador: Sincronizador, cliente=None)
     if tipo == "descrever_item":
         return descrever_equipamento(comando, sincronizador, cliente)
 
+    if tipo == "recortar_caixa":
+        # O "não deu" do recorte é resposta, com o motivo do contrato: quem pediu mostra a frase certa.
+        from farol_agent import recorte_do_caixa
+
+        return recorte_do_caixa.atender(comando, sincronizador)
+
     if tipo != "capturar_quadro":
         # Comando que esta versão não conhece: a nuvem é mais nova que o
         # agente. Responder o motivo é melhor que ignorar — ignorar deixa
@@ -266,8 +272,11 @@ def laco(
     intervalo: float = INTERVALO_PADRAO,
     voltas: int | None = None,
     auditoria=None,
+    relogios=None,
 ) -> None:
-    """Roda até pararem. `voltas` existe para o teste não rodar para sempre."""
+    """Roda até pararem. `voltas` existe para o teste não rodar para sempre.
+
+    `relogios` (um `MedidorDeRelogios`) confere a hora dos gravadores de tempos em tempos; ele mesmo sabe quando."""
     n = 0
     while voltas is None or n < voltas:
         try:
@@ -276,6 +285,12 @@ def laco(
             # Último anteparo. Chegar aqui é defeito, mas um defeito não
             # pode deixar a loja sem auditoria até alguém reiniciar.
             _log.exception("erro inesperado no laço; seguindo")
+        if relogios is not None:
+            try:
+                relogios.volta()
+            except Exception as e:  # noqa: BLE001
+                # A nuvem de antes do recorte responde 404, e a rede cai: a batida segue igual.
+                _log.info("não contei o relógio dos gravadores: %s", e)
         n += 1
         if voltas is None or n < voltas:
             time.sleep(intervalo)

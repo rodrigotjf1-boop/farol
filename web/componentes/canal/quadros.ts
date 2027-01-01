@@ -41,10 +41,11 @@ export const oQueEOPapel = (p: Papel | undefined): string =>
   PAPEIS.find((x) => x.valor === (p ?? 'livre'))?.oQueE ?? '';
 
 /**
- * O que o papel MUDA no que o Farol faz — só o que já existe. Hoje é um só:
- * a regra do quadro de bancada (`agent/farol_agent/motor.py`,
+ * O que o papel MUDA no que o Farol faz — só o que já existe. São dois: a
+ * regra do quadro de bancada (`agent/farol_agent/motor.py`,
  * `PAPEL_DE_BANCADA`), que vale para os critérios que olham uma imagem
- * (estado, ação e comparação; presença e contagem seguem em toda olhada).
+ * (estado, ação e comparação; presença e contagem seguem em toda olhada), e
+ * o recorte do caixa que o Regem pede (`docs/recorte-do-caixa.md`).
  * Os outros papéis dizem ao Farol o que há no quadro, e mais nada.
  */
 export const O_QUE_O_PAPEL_MUDA: Partial<Record<Papel, { muda: string; cuidado: string }>> = {
@@ -54,6 +55,12 @@ export const O_QUE_O_PAPEL_MUDA: Partial<Record<Papel, { muda: string; cuidado: 
       'com mão na frente, a olhada espera as mãos saírem. E, com o quadro parado e ninguém à vista, a imagem ' +
       'vai sem o borrão de rosto. Presença e contagem seguem em toda olhada.',
     cuidado: 'Pensado para câmera que olha de cima. Se esta câmera mostra rostos, prefira outro papel.',
+  },
+  caixa: {
+    muda:
+      'Com o mesmo nome que o caixa tem no Regem (“Caixa 1”), este quadro é a área que o presidente da loja vê quando ' +
+      'abre um caso do caixa: um recorte daquela hora, com os rostos apagados aqui na loja.',
+    cuidado: 'Marque só o balcão e a gaveta. O quadro que pega mais de 60% da imagem não é mandado.',
   },
 };
 
